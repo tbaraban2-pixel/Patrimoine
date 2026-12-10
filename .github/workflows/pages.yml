@@ -11,14 +11,18 @@ concurrency:
   group: pages
   cancel-in-progress: true
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir _site && cp -r index.html style.css app.js store.js valuation.js config.js sw.js manifest.webmanifest icons _site/
+      - uses: actions/upload-pages-artifact@v4
   deploy:
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.d.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - run: mkdir _site && cp -r index.html style.css app.js store.js valuation.js config.js sw.js manifest.webmanifest icons _site/
-      - uses: actions/upload-pages-artifact@v4
       - id: d
         uses: actions/deploy-pages@v4
