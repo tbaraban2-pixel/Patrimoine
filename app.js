@@ -10,6 +10,10 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const eur0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const eur2 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 8 });
+const qtyF = (q) => new Intl.NumberFormat('fr-FR', Math.abs(q) >= 1000 ? { maximumFractionDigits: 0 } : Math.abs(q) >= 1 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 4 }).format(q);
+const priceF = (x) => (x == null || !isFinite(x) ? '–' : Math.abs(x) >= 1
+  ? new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(x)
+  : new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumSignificantDigits: 4 }).format(x));
 const pctF = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' });
 const money = (v, d = 0) => (d ? eur2 : eur0).format(v || 0);
 const signed = (v, d = 0) => (v > 0 ? '+' : v < 0 ? '−' : '') + (d ? eur2 : eur0).format(Math.abs(v || 0));
@@ -344,9 +348,17 @@ function linesHtml(it) {
     const p = prices[priceKey(h)];
     const name = h.label || h.code || '';
     const d24 = h.kind === 'crypto' && p && hp.source === 'auto' && p.change24h != null ? p.change24h / 100 : null;
-    const html = `<div class="line"><span class="item-name">${esc(name)}</span><span class="num item-val">${M(money(hv, 2), it.type)}</span>
-        <span class="item-sub">${isM(it.type) ? '' : esc(nf.format(q)) + ' × '}${money(hp.price, 2)} <span class="${hp.source === 'auto' ? '' : 'stale'}">(${esc(hp.source === 'auto' ? (p?.source || 'auto') + ', ' + frDateTime(hp.at) : hp.source)})</span>${h.kind !== 'crypto' && h.code ? ' · ' + esc(h.code) : ''}${p?.error ? ' · <span class="stale">cours introuvable</span>' : ''}</span>
-        <span class="item-chg num ${g !== null ? cls(g) : d24 !== null ? cls(d24) : ''}">${g !== null ? (isM(it.type) ? '' : signed(g)) + (gp !== null ? (isM(it.type) ? '' : ' · ') + pctF.format(gp) : '') : d24 !== null ? pctF.format(d24) + ' sur 24 h' : ''}</span></div>`;
+    const hide = isM(it.type);
+    const stat = (l, v, c = '') => `<div class="st"><div class="st-l">${l}</div><div class="st-v num ${c}">${v}</div></div>`;
+    const src = hp.source === 'auto' ? '' : ' <span class="stale">(' + esc(hp.source) + ')</span>';
+    const html = `<div class="line line2"><div class="line-top"><span class="item-name">${esc(name)}</span><span class="num item-val">${M(money(hv, 2), it.type)}</span></div>
+        <div class="stats">
+          ${stat('Quantité', hide ? '••••' : esc(qtyF(q)))}
+          ${stat('Prix actuel', priceF(hp.price) + src)}
+          ${stat('Prix moyen', pru !== null ? priceF(pru) : '<span class="muted">à saisir</span>')}
+          ${stat('Gain ou perte', g !== null ? (gp !== null ? pctF.format(gp) : '') + (hide ? '' : '<br><span class="tiny">' + signed(g) + '</span>') : '–', g !== null ? cls(g) : '')}
+        </div>
+        ${d24 !== null || p?.error || (h.kind !== 'crypto' && h.code) ? `<div class="item-sub">${d24 !== null ? `<span class="${cls(d24)}">${pctF.format(d24)} sur 24 h</span>` : ''}${h.kind !== 'crypto' && h.code ? (d24 !== null ? ' · ' : '') + esc(h.code) : ''}${p?.error ? ' · <span class="stale">cours introuvable</span>' : ''}</div>` : ''}</div>`;
     return { name, hv, g, gp, d24, html };
   });
   const last = (x) => (x === null ? -Infinity : x);
