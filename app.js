@@ -165,15 +165,15 @@ function chgBox(label, c, main) {
 function render() {
   if ($('#app').hidden) return;
   const t = computeTotals(items, prices, new Date(), groupInv());
-  const hide = (s) => (masked ? '•••••• €' : s);
+  const hide = (s, on) => (on ? '•••••• €' : s);
   const immo = Math.max(0, t.byType.realestate || 0);
   const fin = Object.entries(t.byType).reduce((s, [k, v]) => (k !== 'realestate' && v > 0 ? s + v : s), 0);
-  $('#netValue').textContent = hide(money(t.net));
-  $('#finValue').textContent = hide(money(fin));
-  $('#immoValue').textContent = hide(money(immo));
+  $('#netValue').textContent = hide(money(t.net), mask.net);
+  $('#finValue').textContent = hide(money(fin), mask.fin || mask.net);
+  $('#immoValue').textContent = hide(money(immo), mask.immo || mask.net);
   const gainC = t.investedBase ? { d: t.gain, p: t.gain / t.investedBase } : null;
-  $('#heroChanges').innerHTML = masked ? '<p class="muted" style="grid-column:1/-1;margin:0">Montants masqués.</p>' : chgBox('Plus-value depuis l’achat', gainC, true) + chgBox('Sur 1 mois', changeOver(1, t.net)) + chgBox('Sur 1 an', changeOver(12, t.net));
-  $('#heroSplit').textContent = t.debts && !masked ? `Actifs ${money(t.gross)} · Dettes ${money(t.debts)}` : '';
+  $('#heroChanges').innerHTML = anyMasked() ? '<p class="muted" style="grid-column:1/-1;margin:0">Montants masqués.</p>' : chgBox('Plus-value depuis l’achat', gainC, true) + chgBox('Sur 1 mois', changeOver(1, t.net)) + chgBox('Sur 1 an', changeOver(12, t.net));
+  $('#heroSplit').textContent = t.debts && !anyMasked() ? `Actifs ${money(t.gross)} · Dettes ${money(t.debts)}` : '';
   renderAlloc(t); renderGroups(t); drawChart(); renderSync();
   maybeSnapshot(t);
 }
@@ -186,13 +186,15 @@ function renderSync() {
   el.textContent = parts.join(' · ');
 }
 
-const M = (s) => (masked ? '•••• €' : s);
+const anyMasked = () => mask.net || mask.fin || mask.immo;
+const isM = (type) => mask.net || (type === 'realestate' || type === 'loan' ? mask.immo : mask.fin);
+const M = (s, type) => (type === undefined ? anyMasked() : isM(type)) ? '•••• €' : s;
 function renderAlloc(t) {
   const rows = TYPE_ORDER.filter((k) => k !== 'loan' && (t.byType[k] || 0) > 0).map((k) => ({ k, v: t.byType[k] }));
   const tot = rows.reduce((s, r) => s + r.v, 0) || 1;
   $('#allocBar').innerHTML = rows.map((r) => `<span style="width:${(r.v / tot) * 100}%;background:${COLORS[r.k]}"></span>`).join('');
-  $('#allocList').innerHTML = rows.map((r) => `<div class="alloc-row"><span class="dot" style="background:${COLORS[r.k]}"></span><span>${esc(TYPES[r.k].label)}</span><span class="num">${M(money(r.v))}</span><span class="pct num">${Math.round((r.v / tot) * 100)} %</span></div>`).join('')
-    + (t.debts ? `<div class="alloc-row"><span class="dot" style="background:${COLORS.loan}"></span><span>Dettes</span><span class="num down">${M('−' + money(t.debts))}</span><span class="pct"></span></div>` : '');
+  $('#allocList').innerHTML = rows.map((r) => `<div class="alloc-row"><span class="dot" style="background:${COLORS[r.k]}"></span><span>${esc(TYPES[r.k].label)}</span><span class="num">${M(money(r.v), r.k)}</span><span class="pct num">${Math.round((r.v / tot) * 100)} %</span></div>`).join('')
+    + (t.debts ? `<div class="alloc-row"><span class="dot" style="background:${COLORS.loan}"></span><span>Dettes</span><span class="num down">${M('−' + money(t.debts), 'loan')}</span><span class="pct"></span></div>` : '');
   $('#allocBar').closest('.card').hidden = !rows.length;
 }
 
@@ -212,13 +214,13 @@ function renderGroups(t) {
     const g = list.filter((i) => i.type === k).sort((a, b) => Math.abs(t.byItem[b.id]) - Math.abs(t.byItem[a.id]));
     if (!g.length) return '';
     const gi = groupInv()[k];
-    const gline = gi != null && !masked ? `<div class="item-sub" style="padding:0 6px 8px">Investi ${money(gi)} au total · <span class="${cls(t.byType[k] - gi)}">${signed(t.byType[k] - gi)} (${pctF.format((t.byType[k] - gi) / gi)})</span> depuis l’achat</div>` : '';
-    return `<section class="group"><div class="group-head"><h3>${esc(TYPES[k].label)}</h3><span class="num ${k === 'loan' ? 'down' : ''}">${M(money(t.byType[k]))}</span></div>${gline}<div class="items">${g.map((it) => {
+    const gline = gi != null && !isM(k) ? `<div class="item-sub" style="padding:0 6px 8px">Investi ${money(gi)} au total · <span class="${cls(t.byType[k] - gi)}">${signed(t.byType[k] - gi)} (${pctF.format((t.byType[k] - gi) / gi)})</span> depuis l’achat</div>` : '';
+    return `<section class="group"><div class="group-head"><h3>${esc(TYPES[k].label)}</h3><span class="num ${k === 'loan' ? 'down' : ''}">${M(money(t.byType[k]), k)}</span></div>${gline}<div class="items">${g.map((it) => {
       const v = t.byItem[it.id], inv = groupInv()[it.type] != null ? null : itemInvested(it);
       let chg = '';
       if (inv !== null) { const d = v - inv; chg = `<span class="${cls(d)}">${signed(d)}${inv ? ' · ' + pctF.format(d / inv) : ''}</span>`; }
       else { const c = changeOver(1, v, it.id); if (c && Math.abs(c.d) >= 1) chg = `<span class="${it.type === 'loan' ? (c.d > 0 ? 'up' : 'down') : cls(c.d)}">${signed(c.d)} sur 1 mois</span>`; }
-      return `<button class="item" data-open="${esc(it.id)}"><span class="item-name">${esc(it.name)}</span><span class="item-val num">${M(money(v))}</span><span class="item-sub">${itemSub(it)}</span><span class="item-chg num">${masked ? '' : chg}</span></button>`;
+      return `<button class="item" data-open="${esc(it.id)}"><span class="item-name">${esc(it.name)}</span><span class="item-val num">${M(money(v), it.type)}</span><span class="item-sub">${itemSub(it)}</span><span class="item-chg num">${isM(it.type) ? '' : chg}</span></button>`;
     }).join('')}</div></section>`;
   }).join('');
 }
@@ -273,14 +275,14 @@ function setGainOpen(open) {
 }
 $('#gainToggle').addEventListener('click', () => setGainOpen($('#gainBody').hidden));
 setGainOpen(localStorage.getItem('patrimoine-gain-open') === '1');
-var masked = localStorage.getItem('patrimoine-masked') === '1';
-function setMasked(m) {
-  masked = m; $('#maskBtn').setAttribute('aria-pressed', String(m)); $('#maskBtn').textContent = m ? 'Afficher' : 'Masquer';
-  try { localStorage.setItem('patrimoine-masked', m ? '1' : '0'); } catch {}
-  render();
-}
-$('#maskBtn').addEventListener('click', () => setMasked(!masked));
-$('#maskBtn').setAttribute('aria-pressed', String(masked)); $('#maskBtn').textContent = masked ? 'Afficher' : 'Masquer';
+var mask = (() => { try { return { net: false, fin: false, immo: false, ...JSON.parse(localStorage.getItem('patrimoine-mask') || '{}') }; } catch { return { net: false, fin: false, immo: false }; } })();
+function paintMaskBtns() { for (const b of document.querySelectorAll('[data-mask]')) { const on = !!mask[b.dataset.mask]; b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Afficher' : 'Masquer'; } }
+document.querySelectorAll('[data-mask]').forEach((b) => b.addEventListener('click', () => {
+  mask[b.dataset.mask] = !mask[b.dataset.mask];
+  try { localStorage.setItem('patrimoine-mask', JSON.stringify(mask)); } catch {}
+  paintMaskBtns(); render();
+}));
+paintMaskBtns();
 setChartOpen(localStorage.getItem('patrimoine-chart-open') === '1');
 const chartRO = new ResizeObserver(() => drawChart()); chartRO.observe($('#chartFig'));
 $('#periodSeg').addEventListener('click', (e) => {
@@ -322,9 +324,9 @@ function linesHtml(it) {
     const p = prices[priceKey(h)];
     const name = h.label || h.code || '';
     const d24 = h.kind === 'crypto' && p && hp.source === 'auto' && p.change24h != null ? p.change24h / 100 : null;
-    const html = `<div class="line"><span class="item-name">${esc(name)}</span><span class="num item-val">${M(money(hv, 2))}</span>
-        <span class="item-sub">${masked ? '' : esc(nf.format(q)) + ' × '}${money(hp.price, 2)} <span class="${hp.source === 'auto' ? '' : 'stale'}">(${esc(hp.source === 'auto' ? (p?.source || 'auto') + ', ' + frDateTime(hp.at) : hp.source)})</span>${h.kind !== 'crypto' && h.code ? ' · ' + esc(h.code) : ''}${p?.error ? ' · <span class="stale">cours introuvable</span>' : ''}</span>
-        <span class="item-chg num ${g !== null ? cls(g) : d24 !== null ? cls(d24) : ''}">${g !== null ? (masked ? '' : signed(g)) + (gp !== null ? (masked ? '' : ' · ') + pctF.format(gp) : '') : d24 !== null ? pctF.format(d24) + ' sur 24 h' : ''}</span></div>`;
+    const html = `<div class="line"><span class="item-name">${esc(name)}</span><span class="num item-val">${M(money(hv, 2), it.type)}</span>
+        <span class="item-sub">${isM(it.type) ? '' : esc(nf.format(q)) + ' × '}${money(hp.price, 2)} <span class="${hp.source === 'auto' ? '' : 'stale'}">(${esc(hp.source === 'auto' ? (p?.source || 'auto') + ', ' + frDateTime(hp.at) : hp.source)})</span>${h.kind !== 'crypto' && h.code ? ' · ' + esc(h.code) : ''}${p?.error ? ' · <span class="stale">cours introuvable</span>' : ''}</span>
+        <span class="item-chg num ${g !== null ? cls(g) : d24 !== null ? cls(d24) : ''}">${g !== null ? (isM(it.type) ? '' : signed(g)) + (gp !== null ? (isM(it.type) ? '' : ' · ') + pctF.format(gp) : '') : d24 !== null ? pctF.format(d24) + ' sur 24 h' : ''}</span></div>`;
     return { name, hv, g, gp, d24, html };
   });
   const last = (x) => (x === null ? -Infinity : x);

@@ -61,16 +61,27 @@
   <section class="hero">
     <div class="row between hero-top">
       <div class="hero-label">Patrimoine net</div>
-      <button class="eye-btn" id="maskBtn" aria-pressed="false">Masquer</button>
+      <button class="eye-btn" data-mask="net" aria-pressed="false">Masquer</button>
     </div>
     <div id="netValue" class="hero-value">–</div>
     <div class="hero-parts">
-      <div><div class="hero-label">Financier</div><div id="finValue" class="part-value">–</div></div>
-      <div><div class="hero-label">Immobilier</div><div id="immoValue" class="part-value">–</div></div>
+      <div><div class="row between part-top"><div class="hero-label">Financier</div><button class="eye-btn small" data-mask="fin" aria-pressed="false">Masquer</button></div><div id="finValue" class="part-value">–</div></div>
+      <div><div class="row between part-top"><div class="hero-label">Immobilier</div><button class="eye-btn small" data-mask="immo" aria-pressed="false">Masquer</button></div><div id="immoValue" class="part-value">–</div></div>
     </div>
     <div id="heroSplit" class="muted tiny split"></div>
   </section>
 
+  <section class="card">
+    <h2>Répartition</h2>
+    <div id="allocBar" class="alloc-bar"></div>
+    <div id="allocList" class="alloc-list"></div>
+  </section>
+
+  <div id="groups"></div>
+  <div id="empty" class="card empty" hidden>
+    <h2>Aucun élément pour l'instant</h2>
+    <p class="muted">Ajoutez un premier compte, placement, bien ou crédit.</p>
+  </div>
   <section class="card chart-card">
     <button class="fold" id="gainToggle" aria-expanded="false" aria-controls="gainBody"><h2>Plus-values</h2><span class="fold-hint">Afficher</span></button>
     <div id="gainBody" class="fold-body" hidden><div id="heroChanges" class="changes"></div></div>
@@ -89,17 +100,6 @@
     </div>
   </section>
 
-  <section class="card">
-    <h2>Répartition</h2>
-    <div id="allocBar" class="alloc-bar"></div>
-    <div id="allocList" class="alloc-list"></div>
-  </section>
-
-  <div id="groups"></div>
-  <div id="empty" class="card empty" hidden>
-    <h2>Aucun élément pour l'instant</h2>
-    <p class="muted">Ajoutez un premier compte, placement, bien ou crédit.</p>
-  </div>
   <div class="bottom-space"></div>
   <button class="fab" id="addBtn">+ Ajouter</button>
 </main>
