@@ -312,6 +312,34 @@ document.addEventListener('click', (e) => {
 $('#addBtn').addEventListener('click', () => openSheet('Ajouter', `<div class="choice">${TYPE_ORDER.map((k) => `<button class="btn" data-new="${k}">${esc(TYPES[k].one)}</button>`).join('')}</div>`));
 
 /* ---------- Détail d'un élément ---------- */
+const SORTS = [['value', 'Valeur'], ['az', 'A → Z'], ['gain', 'Plus-value €'], ['pct', 'Plus-value %']];
+let lineSort = localStorage.getItem('patrimoine-line-sort') || 'value';
+function linesHtml(it) {
+  const rows = it.holdings.map((h) => {
+    const hp = holdingPrice(h, prices), hv = holdingValue(h, prices), pru = num(h.pru), q = num(h.qty) || 0;
+    const g = pru !== null ? hv - pru * q : null;
+    const gp = g !== null && pru ? g / (pru * q || 1) : null;
+    const p = prices[priceKey(h)];
+    const name = h.label || h.code || '';
+    const d24 = h.kind === 'crypto' && p && hp.source === 'auto' && p.change24h != null ? p.change24h / 100 : null;
+    const html = `<div class="line"><span class="item-name">${esc(name)}</span><span class="num item-val">${M(money(hv, 2))}</span>
+        <span class="item-sub">${masked ? '' : esc(nf.format(q)) + ' × '}${money(hp.price, 2)} <span class="${hp.source === 'auto' ? '' : 'stale'}">(${esc(hp.source === 'auto' ? (p?.source || 'auto') + ', ' + frDateTime(hp.at) : hp.source)})</span>${h.kind !== 'crypto' && h.code ? ' · ' + esc(h.code) : ''}${p?.error ? ' · <span class="stale">cours introuvable</span>' : ''}</span>
+        <span class="item-chg num ${g !== null ? cls(g) : d24 !== null ? cls(d24) : ''}">${g !== null ? (masked ? '' : signed(g)) + (gp !== null ? (masked ? '' : ' · ') + pctF.format(gp) : '') : d24 !== null ? pctF.format(d24) + ' sur 24 h' : ''}</span></div>`;
+    return { name, hv, g, gp, d24, html };
+  });
+  const last = (x) => (x === null ? -Infinity : x);
+  const by = {
+    value: (a, b) => b.hv - a.hv,
+    az: (a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }),
+    gain: (a, b) => last(b.g) - last(a.g) || b.hv - a.hv,
+    pct: (a, b) => last(b.gp) - last(a.gp) || b.hv - a.hv,
+    d24: (a, b) => last(b.d24) - last(a.d24) || b.hv - a.hv,
+  }[lineSort] || ((a, b) => b.hv - a.hv);
+  const sorted = rows.sort(by);
+  const noGain = (lineSort === 'gain' || lineSort === 'pct') && rows.every((r) => r.g === null);
+  return (noGain ? '<p class="help">Aucun prix d’achat renseigné sur ces lignes, la plus-value ligne par ligne n’est pas calculable.</p>' : '') + sorted.map((r) => r.html).join('');
+}
+
 function openDetail(id) {
   const it = items.find((i) => i.id === id); if (!it) return;
   const v = itemValue(it, prices), inv = groupInv()[it.type] != null ? null : itemInvested(it), ty = TYPES[it.type];
@@ -336,14 +364,9 @@ function openDetail(id) {
 
   let lines = '';
   if (hasLines(it)) {
-    lines = `<div class="section-t">Lignes</div><div class="lines">${it.holdings.map((h) => {
-      const hp = holdingPrice(h, prices), hv = holdingValue(h, prices), pru = num(h.pru), q = num(h.qty) || 0;
-      const g = pru !== null ? hv - pru * q : null;
-      const p = prices[priceKey(h)];
-      return `<div class="line"><span class="item-name">${esc(h.label || h.code)}</span><span class="num item-val">${money(hv, 2)}</span>
-        <span class="item-sub">${esc(nf.format(q))} × ${money(hp.price, 2)} <span class="${hp.source === 'auto' ? '' : 'stale'}">(${esc(hp.source === 'auto' ? (p?.source || 'auto') + ', ' + frDateTime(hp.at) : hp.source)})</span>${h.kind !== 'crypto' && h.code ? ' · ' + esc(h.code) : ''}${p?.error ? ' · <span class="stale">cours introuvable</span>' : ''}</span>
-        <span class="item-chg num ${g !== null ? cls(g) : ''}">${g !== null ? signed(g) + (pru ? ' · ' + pctF.format(g / (pru * q || 1)) : '') : ''}</span></div>`;
-    }).join('')}</div>`;
+    lines = `<div class="row between section-t"><span>Lignes</span></div>
+      <div class="seg sort-seg" id="sortSeg">${SORTS.concat(it.type === 'crypto' ? [['d24', 'Sur 24 h']] : []).map(([k, l]) => `<button type="button" data-sort="${k}" class="${k === lineSort ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="lines" id="linesBox">${linesHtml(it)}</div>`;
   }
   const quick = !hasLines(it) ? `<div class="section-t">Mise à jour rapide</div>
     <form id="quickForm" class="h-edit"><div class="grid2">
@@ -358,6 +381,12 @@ function openDetail(id) {
     <div class="actions"><button class="btn primary" id="editBtn">Modifier</button></div>`;
   openSheet(it.name, html, (b) => {
     b.querySelector('#editBtn').onclick = () => openEdit(it, () => openDetail(id));
+    b.querySelector('#sortSeg')?.addEventListener('click', (e) => {
+      const s = e.target.closest('[data-sort]'); if (!s) return;
+      lineSort = s.dataset.sort; try { localStorage.setItem('patrimoine-line-sort', lineSort); } catch {}
+      for (const x of b.querySelector('#sortSeg').children) x.classList.toggle('on', x === s);
+      b.querySelector('#linesBox').innerHTML = linesHtml(it);
+    });
     const qf = b.querySelector('#quickForm');
     if (qf) qf.onsubmit = async (e) => {
       e.preventDefault();
