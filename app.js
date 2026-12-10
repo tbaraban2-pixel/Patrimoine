@@ -51,16 +51,22 @@ async function unlock() {
     } });
     $('#lock').hidden = true;
   } catch (e) {
-    $('#lockMsg').textContent = 'Déverrouillage annulé. Touchez le bouton pour réessayer.';
+    $('#lockMsg').textContent = 'Face ID n’a pas abouti. Réessayez, ou utilisez votre mot de passe.';
+    $('#lockOut').hidden = false;
   }
 }
 function lockNow() { if (lockOn()) { $('#lock').hidden = false; closeSheet(); } }
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
-  else if (hiddenAt && Date.now() - hiddenAt > 60000) { lockNow(); unlock(); }
+  else if (hiddenAt && Date.now() - hiddenAt > 60000) lockNow();
 });
 $('#unlockBtn').addEventListener('click', unlock);
+$('#lockOut').addEventListener('click', async () => {
+  try { localStorage.removeItem(LOCK_KEY); } catch {}
+  $('#lock').hidden = true;
+  if (store && store.mode !== 'local') await store.signOut();
+});
 
 /* ---------- Démarrage et connexion ---------- */
 async function start() {
@@ -72,7 +78,7 @@ async function start() {
     if (unsub) { unsub(); unsub = null; }
     if (!user) { show('#login'); return; }
     show('#app');
-    if (lockOn()) { $('#lock').hidden = false; unlock(); }
+    if (lockOn()) $('#lock').hidden = false;
     unsub = store.subscribe({
       items: (list, fromCache) => { items = list; itemsFromServer = itemsFromServer || !fromCache; render(); refreshCrypto(); },
       prices: (p) => { prices = p; render(); },
