@@ -19,3 +19,4 @@ jobs:
         env:
           ROBOT_EMAIL: ${{ secrets.ROBOT_EMAIL }}
           ROBOT_PASSWORD: ${{ secrets.ROBOT_PASSWORD }}
+          EODHD_KEY: ${{ secrets.EODHD_KEY }}

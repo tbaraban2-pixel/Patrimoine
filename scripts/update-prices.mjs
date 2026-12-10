@@ -69,7 +69,7 @@ async function put(col, id, obj) {
 }
 
 /* ---- Cours ---- */
-// 1. Euronext (ISIN cotés à Paris, Amsterdam, Bruxelles...), 2. Stooq (actions US via ticker), 3. Yahoo en dernier recours.
+// 1. EODHD si une clé est fournie, 2. Stooq, 3. Yahoo en dernier recours.
 async function get(url, opts = {}) {
   for (let i = 0; i < 2; i++) {
     try {
@@ -89,18 +89,24 @@ async function fx(cur) {
   if (!rate) throw new Error('taux de change ' + cur);
   return (fxCache[cur] = rate);
 }
-const frNum = (t) => Number(String(t).replace(/\s|\u202f|\u00a0/g, '').replace(',', '.'));
-async function euronext(isin) {
-  for (const mic of ['XPAR', 'XAMS', 'XBRU', 'XMIL', 'ETFP', 'XLIS', 'XDUB']) {
-    const r = await get(`https://live.euronext.com/en/ajax/getDetailedQuote/${isin}-${mic}`, { method: 'POST' });
-    if (!r) continue;
-    const html = await r.text();
-    const m = html.match(/id="header-instrument-price"[^>]*>\s*([\d.,\s\u202f]+)/);
-    const cur = (html.match(/id="header-instrument-currency"[^>]*>\s*([A-Z]{3})/) || [])[1] || 'EUR';
-    if (!m) { const i = html.search(/price/i); console.log('  Euronext', mic, html.length, JSON.stringify(html.replace(/\s+/g, ' ').slice(Math.max(0, i - 150), i + 250))); }
-    if (m && frNum(m[1]) > 0) return { price: frNum(m[1]) * (await fx(cur)), source: 'Euronext', symbol: `${isin}-${mic}`, nativeCurrency: cur };
+// EODHD (clé gratuite, secret EODHD_KEY). Le symbole trouvé est mémorisé pour économiser les requêtes.
+const EOD = process.env.EODHD_KEY;
+async function eodhd(isin, ticker, cached) {
+  if (!EOD) return null;
+  let symbol = cached || (ticker ? (ticker.includes('.') ? ticker.replace(/\.PA$/i, '.PA') : ticker + '.US') : null);
+  if (!symbol && isin) {
+    const r = await get(`https://eodhd.com/api/search/${isin}?api_token=${EOD}&fmt=json`);
+    const list = r ? await r.json() : [];
+    const pick = list.find((x) => x.Exchange === 'PA') || list.find((x) => x.Currency === 'EUR') || list[0];
+    if (pick) symbol = `${pick.Code}.${pick.Exchange}`;
   }
-  return null;
+  if (!symbol) return null;
+  const r = await get(`https://eodhd.com/api/real-time/${encodeURIComponent(symbol)}?api_token=${EOD}&fmt=json`);
+  const j = r ? await r.json() : null;
+  const close = Number(j?.close);
+  if (!(close > 0)) return null;
+  const cur = symbol.endsWith('.US') ? 'USD' : symbol.endsWith('.LSE') ? 'GBP' : 'EUR';
+  return { price: close * (await fx(cur)), source: 'EODHD', symbol, nativeCurrency: cur };
 }
 async function stooq(ticker) {
   const sym = ticker.includes('.') ? ticker.toLowerCase() : ticker.toLowerCase() + '.us';
@@ -128,9 +134,8 @@ async function yahoo(isin, ticker) {
   return { price: price * (await fx(cur)), source: 'Yahoo', symbol, nativeCurrency: cur };
 }
 const isIsin = (c) => /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(c);
-async function quote(code, ticker) {
-  let q = null;
-  if (isIsin(code)) q = await euronext(code);
+async function quote(code, ticker, cached) {
+  let q = await eodhd(isIsin(code) ? code : '', ticker || (isIsin(code) ? '' : code), cached);
   if (!q && ticker) q = await stooq(ticker);
   if (!q) q = await yahoo(isIsin(code) ? code : '', ticker || (isIsin(code) ? '' : code));
   if (q) q.price = Math.round(q.price * 10000) / 10000;
@@ -151,7 +156,7 @@ for (const h of lines.filter((h) => h.kind !== 'crypto')) {
 }
 for (const [isin, ticker] of isins) {
   try {
-    const q = await quote(isin, ticker);
+    const q = await quote(isin, ticker, oldPrices[isin]?.source === 'EODHD' ? oldPrices[isin].symbol : null);
     if (!q) throw new Error('introuvable');
     prices[isin] = { ...q, currency: 'EUR', updatedAt: now, error: null };
     await put('prices', isin, prices[isin]);
