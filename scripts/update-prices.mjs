@@ -97,6 +97,7 @@ async function euronext(isin) {
     const html = await r.text();
     const m = html.match(/id="header-instrument-price"[^>]*>\s*([\d.,\s\u202f]+)/);
     const cur = (html.match(/id="header-instrument-currency"[^>]*>\s*([A-Z]{3})/) || [])[1] || 'EUR';
+    if (!m) { const i = html.search(/price/i); console.log('  Euronext', mic, html.length, JSON.stringify(html.replace(/\s+/g, ' ').slice(Math.max(0, i - 150), i + 250))); }
     if (m && frNum(m[1]) > 0) return { price: frNum(m[1]) * (await fx(cur)), source: 'Euronext', symbol: `${isin}-${mic}`, nativeCurrency: cur };
   }
   return null;
