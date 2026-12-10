@@ -182,3 +182,9 @@ main { max-width: 720px; margin: 0 auto; padding: calc(8px + var(--safe-t)) 14px
 .filter { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 6px 0 4px; }
 .fchip { font: 700 14px var(--body); min-height: 40px; border-radius: 999px; border: 1.5px solid var(--ocs); background: var(--card); color: var(--oc); cursor: pointer; padding: 0 6px; }
 .fchip.on { background: var(--oc); border-color: var(--oc); color: #fff; }
+.title { line-height: 1.05; }
+.title-main { font: 800 24px/1 var(--head); letter-spacing: -.3px; }
+.title-sub { display: flex; align-items: center; gap: 6px; font: 600 15px var(--body); color: var(--muted); margin-top: 3px; white-space: nowrap; }
+.hearts { width: 26px; height: 18px; flex: none; }
+.title-sub > span { flex: none; }
+.title { flex: none; }
