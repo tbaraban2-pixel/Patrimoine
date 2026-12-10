@@ -69,37 +69,71 @@ async function put(col, id, obj) {
 }
 
 /* ---- Cours ---- */
-async function yahooJSON(url) {
-  for (let i = 0; i < 3; i++) {
-    const r = await fetch(url, { headers: UA });
-    if (r.ok) return r.json();
-    await sleep(1500 * (i + 1));
+// 1. Euronext (ISIN cotés à Paris, Amsterdam, Bruxelles...), 2. Stooq (actions US via ticker), 3. Yahoo en dernier recours.
+async function get(url, opts = {}) {
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await fetch(url, { headers: UA, ...opts });
+      if (r.ok) return r;
+      console.log('  HTTP', r.status, url.slice(0, 90));
+    } catch (e) { console.log('  réseau', e.message, url.slice(0, 90)); }
+    await sleep(1200);
   }
   return null;
 }
-async function resolveSymbol(isin) {
-  const j = await yahooJSON(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(isin)}&quotesCount=8&newsCount=0`);
-  const qs = (j?.quotes || []).filter((q) => q.symbol);
-  if (!qs.length) return null;
-  return (qs.find((q) => q.symbol.endsWith('.PA')) || qs.find((q) => /\.(AS|DE|MI|F|L)$/.test(q.symbol)) || qs[0]).symbol;
-}
-const fxCache = {};
+const fxCache = { EUR: 1 };
 async function fx(cur) {
-  if (cur === 'EUR') return 1;
   if (fxCache[cur]) return fxCache[cur];
-  const j = await yahooJSON(`https://query2.finance.yahoo.com/v8/finance/chart/${cur}EUR=X?range=5d&interval=1d`);
-  const p = j?.chart?.result?.[0]?.meta?.regularMarketPrice;
-  if (!p) throw new Error('taux de change ' + cur);
-  return (fxCache[cur] = p);
+  const r = await get(`https://api.frankfurter.app/latest?from=${cur}&to=EUR`);
+  const rate = r ? (await r.json()).rates?.EUR : null;
+  if (!rate) throw new Error('taux de change ' + cur);
+  return (fxCache[cur] = rate);
 }
-async function quote(symbol) {
-  const j = await yahooJSON(`https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=5d&interval=1d`);
-  const m = j?.chart?.result?.[0]?.meta;
+const frNum = (t) => Number(String(t).replace(/\s|\u202f|\u00a0/g, '').replace(',', '.'));
+async function euronext(isin) {
+  for (const mic of ['XPAR', 'XAMS', 'XBRU', 'XMIL', 'ETFP', 'XLIS', 'XDUB']) {
+    const r = await get(`https://live.euronext.com/en/ajax/getDetailedQuote/${isin}-${mic}`, { method: 'POST' });
+    if (!r) continue;
+    const html = await r.text();
+    const m = html.match(/id="header-instrument-price"[^>]*>\s*([\d.,\s\u202f]+)/);
+    const cur = (html.match(/id="header-instrument-currency"[^>]*>\s*([A-Z]{3})/) || [])[1] || 'EUR';
+    if (m && frNum(m[1]) > 0) return { price: frNum(m[1]) * (await fx(cur)), source: 'Euronext', symbol: `${isin}-${mic}`, nativeCurrency: cur };
+  }
+  return null;
+}
+async function stooq(ticker) {
+  const sym = ticker.includes('.') ? ticker.toLowerCase() : ticker.toLowerCase() + '.us';
+  const r = await get(`https://stooq.com/q/l/?s=${encodeURIComponent(sym)}&f=sd2t2ohlcv&h&e=csv`);
+  if (!r) return null;
+  const rows = (await r.text()).trim().split('\n');
+  const close = Number((rows[1] || '').split(',')[6]);
+  if (!(close > 0)) return null;
+  const cur = sym.endsWith('.us') ? 'USD' : 'EUR';
+  return { price: close * (await fx(cur)), source: 'Stooq', symbol: sym, nativeCurrency: cur };
+}
+async function yahoo(isin, ticker) {
+  let symbol = ticker;
+  if (!symbol) {
+    const r = await get(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(isin)}&quotesCount=8&newsCount=0`);
+    const qs = r ? ((await r.json()).quotes || []).filter((q) => q.symbol) : [];
+    symbol = (qs.find((q) => q.symbol.endsWith('.PA')) || qs[0])?.symbol;
+  }
+  if (!symbol) return null;
+  const r = await get(`https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=5d&interval=1d`);
+  const m = r ? (await r.json()).chart?.result?.[0]?.meta : null;
   if (!m?.regularMarketPrice) return null;
   let price = m.regularMarketPrice, cur = m.currency || 'EUR';
   if (cur === 'GBp' || cur === 'GBX') { price /= 100; cur = 'GBP'; }
-  const rate = await fx(cur);
-  return { price: Math.round(price * rate * 10000) / 10000, nativeCurrency: cur, marketTime: m.regularMarketTime ? new Date(m.regularMarketTime * 1000).toISOString() : null };
+  return { price: price * (await fx(cur)), source: 'Yahoo', symbol, nativeCurrency: cur };
+}
+const isIsin = (c) => /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(c);
+async function quote(code, ticker) {
+  let q = null;
+  if (isIsin(code)) q = await euronext(code);
+  if (!q && ticker) q = await stooq(ticker);
+  if (!q) q = await yahoo(isIsin(code) ? code : '', ticker || (isIsin(code) ? '' : code));
+  if (q) q.price = Math.round(q.price * 10000) / 10000;
+  return q;
 }
 
 const items = (await list('items')).filter((i) => !i.archived);
@@ -116,13 +150,11 @@ for (const h of lines.filter((h) => h.kind !== 'crypto')) {
 }
 for (const [isin, ticker] of isins) {
   try {
-    const symbol = ticker || oldPrices[isin]?.symbol || (await resolveSymbol(isin));
-    if (!symbol) throw new Error('introuvable');
-    const q = await quote(symbol);
-    if (!q) throw new Error('pas de cours pour ' + symbol);
-    prices[isin] = { ...q, symbol, currency: 'EUR', updatedAt: now, source: 'Yahoo', error: null };
+    const q = await quote(isin, ticker);
+    if (!q) throw new Error('introuvable');
+    prices[isin] = { ...q, currency: 'EUR', updatedAt: now, error: null };
     await put('prices', isin, prices[isin]);
-    console.log(isin, symbol, q.price);
+    console.log(isin, q.source, q.symbol, q.price);
   } catch (e) {
     errors.push(isin);
     console.log('Échec', isin, e.message);
