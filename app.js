@@ -11,12 +11,24 @@ const eur0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR'
 const eur2 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 8 });
 const qtyF = (q) => new Intl.NumberFormat('fr-FR', Math.abs(q) >= 1000 ? { maximumFractionDigits: 0 } : Math.abs(q) >= 1 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 4 }).format(q);
-const priceF = (x) => (x == null || !isFinite(x) ? '–' : Math.abs(x) >= 1
-  ? new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(x)
-  : new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumSignificantDigits: 4 }).format(x));
+const priceF = (x) => { if (x == null || !isFinite(x)) return '–'; const c = fxView ? 'USD' : 'EUR'; const y = fxView ? x * fxView : x;
+  return Math.abs(y) >= 1 ? new Intl.NumberFormat('fr-FR', { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(y)
+    : new Intl.NumberFormat('fr-FR', { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol', maximumSignificantDigits: 4 }).format(y); };
+let cryptoCur = localStorage.getItem('patrimoine-crypto-cur') || 'EUR';
+let liveUsd = null;
+const usdRate = () => prices.FX_USD?.price || liveUsd || 1.088; // dollars pour 1 euro
+async function loadUsd() { try { const j = await (await fetch('https://api.frankfurter.app/latest?from=EUR&to=USD')).json(); if (j.rates?.USD) liveUsd = j.rates.USD; } catch {} }
+const curSeg = () => `<div class="seg cur-seg" id="curSeg"><button type="button" data-cur="EUR" class="${cryptoCur === 'EUR' ? 'on' : ''}">€ Euros</button><button type="button" data-cur="USD" class="${cryptoCur === 'USD' ? 'on' : ''}">$ Dollars</button></div>`;
+function bindCur(b, reopen) { b.querySelector('#curSeg')?.addEventListener('click', async (e) => { const s = e.target.closest('[data-cur]'); if (!s) return; cryptoCur = s.dataset.cur; try { localStorage.setItem('patrimoine-crypto-cur', cryptoCur); } catch {} if (cryptoCur === 'USD' && !prices.FX_USD && !liveUsd) await loadUsd(); reopen(); }); }
+const withCur = (on, fn) => { fxView = on && cryptoCur === 'USD' ? usdRate() : null; try { return fn(); } finally { fxView = null; } };
 const pctF = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' });
-const money = (v, d = 0) => (d ? eur2 : eur0).format(v || 0);
-const signed = (v, d = 0) => (v > 0 ? '+' : v < 0 ? '−' : '') + (d ? eur2 : eur0).format(Math.abs(v || 0));
+// fxView : affichage temporaire en dollars (fiches crypto). null = euros.
+let fxView = null;
+const usd0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 0 });
+const usd2 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtC = (v, d) => (fxView ? (d ? usd2 : usd0).format((v || 0) * fxView) : (d ? eur2 : eur0).format(v || 0));
+const money = (v, d = 0) => fmtC(v, d);
+const signed = (v, d = 0) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmtC(Math.abs(v || 0), d);
 const cls = (v) => (v > 0.005 ? 'up' : v < -0.005 ? 'down' : '');
 const frDate = (iso) => { if (!iso) return ''; const d = new Date(iso.length <= 10 ? iso + 'T12:00:00' : iso); return isNaN(d) ? '' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }); };
 const frDateTime = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
@@ -376,7 +388,8 @@ function linesHtml(it) {
 }
 
 /* ---------- Toutes les cryptos réunies ---------- */
-function openAllCrypto() {
+function openAllCrypto() { return withCur(true, openAllCryptoInner); }
+function openAllCryptoInner() {
   const wallets = active().filter(inFilter).filter((i) => i.type === 'crypto');
   const map = new Map();
   let cash = 0;
@@ -403,10 +416,10 @@ function openAllCrypto() {
   const row = (k, val, c = '') => `<dt>${esc(k)}</dt><dd class="num ${c}">${val}</dd>`;
   let kv = row('Portefeuilles', esc(wallets.map((w) => w.name).join(', ')));
   kv += row('Nombre de cryptos', String(holdings.filter((h) => h.qty > 0).length));
-  if (cash) kv += row('Euros non investis', hide ? '••••' : money(cash, 2));
+  if (cash) kv += row('Liquidités non investies', hide ? '••••' : money(cash, 2));
   if (gi != null && ownerFilter === 'all') kv += row('Total investi (versé)', hide ? '••••' : money(gi)) + row('Depuis le début', `${hide ? '' : signed(value - gi) + ' '}(${pctF.format((value - gi) / gi)})`, cls(value - gi));
   if (costKnown) kv += row('Prix d’achat des lignes', hide ? '••••' : money(costKnown)) + row('Gain ou perte des lignes', `${hide ? '' : signed(valKnown - costKnown) + ' '}(${pctF.format((valKnown - costKnown) / costKnown)})`, cls(valKnown - costKnown));
-  const html = `<div class="muted">Kraken, Ledger et Best Wallet additionnés</div>
+  const html = `${curSeg()}<div class="muted">Kraken, Ledger et Best Wallet additionnés</div>
     <div class="big">${M(money(value), 'crypto')}</div>
     <dl class="kv">${kv}</dl>
     <div class="row between section-t"><span>Lignes</span></div>
@@ -418,12 +431,14 @@ function openAllCrypto() {
       const s = e.target.closest('[data-sort]'); if (!s) return;
       lineSort = s.dataset.sort; try { localStorage.setItem('patrimoine-line-sort', lineSort); } catch {}
       for (const x of b.querySelector('#sortSeg').children) x.classList.toggle('on', x === s);
-      b.querySelector('#linesBox').innerHTML = linesHtml(fake);
+      b.querySelector('#linesBox').innerHTML = withCur(true, () => linesHtml(fake));
     });
+    bindCur(b, openAllCrypto);
   });
 }
 
-function openDetail(id) {
+function openDetail(id) { const it0 = items.find((i) => i.id === id); return withCur(it0?.type === 'crypto', () => openDetailInner(id)); }
+function openDetailInner(id) {
   const it = items.find((i) => i.id === id); if (!it) return;
   const v = itemValue(it, prices), inv = groupInv()[it.type] != null ? null : itemInvested(it), ty = TYPES[it.type];
   const c1 = changeOver(1, v, id), c12 = changeOver(12, v, id);
@@ -456,7 +471,7 @@ function openDetail(id) {
       <label>${it.type === 'loan' ? 'Capital restant dû' : 'Nouvelle valeur'}<input id="qVal" inputmode="decimal" placeholder="${esc(it.type === 'loan' ? it.outstanding ?? '' : it.value ?? '')}"></label>
       <label>Date<input id="qDate" type="date" value="${localISO()}"></label></div>
       <button class="btn primary">Enregistrer</button></form>` : '';
-  const html = `<div class="muted">${esc(ty.one)}${it.institution ? ' · ' + esc(it.institution) : ''}${it.owner ? ' · ' + esc(it.owner) : ''}</div>
+  const html = `${it.type === 'crypto' ? curSeg() : ''}<div class="muted">${esc(ty.one)}${it.institution ? ' · ' + esc(it.institution) : ''}${it.owner ? ' · ' + esc(it.owner) : ''}</div>
     <div class="big ${it.type === 'loan' ? 'down' : ''}">${money(v)}</div>
     ${kv ? `<dl class="kv">${kv}</dl>` : ''}${lines}${quick}
     ${it.notes ? `<div class="section-t">Notes</div><p>${esc(it.notes)}</p>` : ''}
@@ -468,8 +483,9 @@ function openDetail(id) {
       const s = e.target.closest('[data-sort]'); if (!s) return;
       lineSort = s.dataset.sort; try { localStorage.setItem('patrimoine-line-sort', lineSort); } catch {}
       for (const x of b.querySelector('#sortSeg').children) x.classList.toggle('on', x === s);
-      b.querySelector('#linesBox').innerHTML = linesHtml(it);
+      b.querySelector('#linesBox').innerHTML = withCur(it.type === 'crypto', () => linesHtml(it));
     });
+    if (it.type === 'crypto') bindCur(b, () => openDetail(id));
     const qf = b.querySelector('#quickForm');
     if (qf) qf.onsubmit = async (e) => {
       e.preventDefault();

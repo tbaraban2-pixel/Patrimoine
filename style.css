@@ -197,3 +197,4 @@ main { max-width: 720px; margin: 0 auto; padding: calc(8px + var(--safe-t)) 14px
 .line2 .item-sub { margin-top: 4px; }
 .item-all { background: var(--acc-soft); }
 .item-all .item-name { font-weight: 800; }
+.cur-seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; margin-bottom: 4px; }

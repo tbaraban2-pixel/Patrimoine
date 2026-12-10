@@ -238,6 +238,8 @@ if (coins.length) {
 }
 
 /* ---- Point d'historique du jour ---- */
+try { const eurPerUsd = await fx('USD'); prices.FX_USD = { price: Math.round((1 / eurPerUsd) * 10000) / 10000, updatedAt: now, source: 'Frankfurter (BCE)' }; await put('prices', 'FX_USD', prices.FX_USD); } catch (e) { console.log('Taux USD', e.message); }
+
 const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
 const items2 = items.map(({ _id, ...it }) => ({ ...it, id: it.id || _id }));
 const settingsDoc = (await list('meta')).find((d) => d._id === 'settings') || {};
