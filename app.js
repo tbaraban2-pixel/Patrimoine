@@ -164,7 +164,9 @@ function chgBox(label, c, main) {
 
 function render() {
   if ($('#app').hidden) return;
-  const t = computeTotals(items, prices, new Date(), groupInv());
+  const tAll = computeTotals(items, prices, new Date(), groupInv());
+  const t = ownerFilter === 'all' ? tAll : computeTotals(items.filter(inFilter), prices, new Date(), groupInv());
+  $('#heroLabel').textContent = ownerFilter === 'all' ? 'Patrimoine net' : 'Patrimoine net · ' + FILTER_NAMES[ownerFilter];
   const hide = (s, on) => (on ? '•••••• €' : s);
   const immo = Math.max(0, t.byType.realestate || 0);
   const fin = Object.entries(t.byType).reduce((s, [k, v]) => (k !== 'realestate' && v > 0 ? s + v : s), 0);
@@ -172,10 +174,10 @@ function render() {
   $('#finValue').textContent = hide(money(fin), mask.fin || mask.net);
   $('#immoValue').textContent = hide(money(immo), mask.immo || mask.net);
   const gainC = t.investedBase ? { d: t.gain, p: t.gain / t.investedBase } : null;
-  $('#heroChanges').innerHTML = anyMasked() ? '<p class="muted" style="grid-column:1/-1;margin:0">Montants masqués.</p>' : chgBox('Plus-value depuis l’achat', gainC, true) + chgBox('Sur 1 mois', changeOver(1, t.net)) + chgBox('Sur 1 an', changeOver(12, t.net));
+  $('#heroChanges').innerHTML = anyMasked() ? '<p class="muted" style="grid-column:1/-1;margin:0">Montants masqués.</p>' : chgBox('Plus-value depuis l’achat', gainC, true) + chgBox('Sur 1 mois', ownerFilter === 'all' ? changeOver(1, t.net) : null) + chgBox('Sur 1 an', ownerFilter === 'all' ? changeOver(12, t.net) : null);
   $('#heroSplit').textContent = t.debts && !anyMasked() ? `Actifs ${money(t.gross)} · Dettes ${money(t.debts)}` : '';
   renderAlloc(t); renderGroups(t); drawChart(); renderSync();
-  maybeSnapshot(t);
+  maybeSnapshot(tAll);
 }
 
 function renderSync() {
@@ -198,6 +200,15 @@ function renderAlloc(t) {
   $('#allocBar').closest('.card').hidden = !rows.length;
 }
 
+const FILTER_NAMES = { all: 'Tous', tom: 'Tom', armelle: 'Armelle', commun: 'Commun' };
+var ownerFilter = localStorage.getItem('patrimoine-owner-filter') || 'all';
+const inFilter = (it) => ownerFilter === 'all' || ownerCls(it) === 'o-' + ownerFilter;
+function paintFilter() { for (const b of document.querySelectorAll('[data-owner]')) { const on = b.dataset.owner === ownerFilter; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } }
+document.querySelectorAll('[data-owner]').forEach((b) => b.addEventListener('click', () => {
+  ownerFilter = b.dataset.owner; try { localStorage.setItem('patrimoine-owner-filter', ownerFilter); } catch {}
+  paintFilter(); render();
+}));
+paintFilter();
 function ownerName(it) {
   const o = (it.owner || '').trim().toLowerCase();
   if (o === 'tom' || o === 'thomas') return 'Tom';
@@ -212,7 +223,7 @@ function itemSub(it) {
 }
 
 function renderGroups(t) {
-  const list = active();
+  const list = active().filter(inFilter);
   $('#empty').hidden = list.length > 0;
   if (!list.length) {
     $('#empty').innerHTML = `<h2>Aucun élément pour l'instant</h2><p class="muted">Ajoutez un premier compte, placement, bien ou crédit.</p><div class="types">${TYPE_ORDER.map((k) => `<button class="btn small" data-new="${k}">${esc(TYPES[k].one)}</button>`).join('')}</div>`;

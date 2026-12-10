@@ -57,9 +57,12 @@
     </button>
   </header>
 
+  <div class="filter" role="group" aria-label="Afficher les comptes de">
+    <button class="fchip o-all" data-owner="all">Tous</button><button class="fchip o-tom" data-owner="tom">Tom</button><button class="fchip o-armelle" data-owner="armelle">Armelle</button><button class="fchip o-commun" data-owner="commun">Commun</button>
+  </div>
   <section class="hero">
     <div class="row between hero-top">
-      <div class="hero-label">Patrimoine net</div>
+      <div class="hero-label" id="heroLabel">Patrimoine net</div>
       <button class="eye-btn" data-mask="net" aria-pressed="false" aria-label="Masquer le patrimoine net"></button>
     </div>
     <div id="netValue" class="hero-value">–</div>
@@ -76,7 +79,6 @@
     <div id="allocList" class="alloc-list"></div>
   </section>
 
-  <div class="legend"><span class="chip o-tom">Tom</span><span class="chip o-armelle">Armelle</span><span class="chip o-commun">Commun</span></div>
   <div id="groups"></div>
   <div id="empty" class="card empty" hidden>
     <h2>Aucun élément pour l'instant</h2>

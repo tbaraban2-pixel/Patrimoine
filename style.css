@@ -178,3 +178,7 @@ main { max-width: 720px; margin: 0 auto; padding: calc(8px + var(--safe-t)) 14px
 .o-commun { --oc: var(--commun); --ocs: var(--commun-soft); }
 .chip { display: inline-block; font-size: 11.5px; font-weight: 700; line-height: 1; padding: 4px 7px; border-radius: 999px; background: var(--ocs); color: var(--oc); vertical-align: 1px; margin-right: 4px; }
 .legend { display: flex; gap: 6px; flex-wrap: wrap; padding: 2px 4px 4px; }
+.o-all { --oc: var(--ink); --ocs: #ecebe7; }
+.filter { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 6px 0 4px; }
+.fchip { font: 700 14px var(--body); min-height: 40px; border-radius: 999px; border: 1.5px solid var(--ocs); background: var(--card); color: var(--oc); cursor: pointer; padding: 0 6px; }
+.fchip.on { background: var(--oc); border-color: var(--oc); color: #fff; }
