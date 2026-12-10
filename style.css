@@ -213,3 +213,19 @@ main { max-width: 720px; margin: 0 auto; padding: calc(8px + var(--safe-t)) 14px
 .sub-head:first-child { border-top: 0; }
 .bare-toggle { margin-top: 10px; background: var(--bg); border: 0; border-radius: 999px; padding: 7px 12px; font: 600 13px var(--body); color: var(--muted); cursor: pointer; min-height: 34px; }
 .bare-toggle[aria-pressed="false"] { background: var(--ink); color: #fff; }
+
+/* Affichage resserré (10/12) */
+.item-all { background: none; }
+.item { padding: 8px 14px; min-height: 0; gap: 0 10px; }
+.item::before { top: 7px; bottom: 7px; }
+.item-sub, .item-chg { font-size: 12px; }
+.item.has-logo { grid-template-columns: 28px minmax(0, 1fr) auto; }
+.item.has-logo .logo { width: 26px; height: 26px; font-size: 10.5px; }
+.group { margin-bottom: 8px; }
+.group-head { padding: 10px 6px 5px; }
+.group-head h3, .group-head .num { font-size: 18px; }
+.card { padding: 12px 14px; margin-bottom: 9px; }
+.sub-head { padding: 8px 14px 4px; }
+.item .chip { font-size: 10.5px; padding: 2px 6px; vertical-align: 0; }
+.item-name, .item-val { font-size: 16px; line-height: 1.25; }
+.item-sub, .item-chg { line-height: 1.3; }
