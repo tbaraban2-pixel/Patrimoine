@@ -178,7 +178,8 @@ if (process.env.KRAKEN_KEY && process.env.KRAKEN_SECRET && krakenItem) {
     for (const [asset, amount] of Object.entries(bal)) {
       const q = Number(amount); if (!(q > 0)) continue;
       const [raw, ...suf] = asset.split('.');
-      const sym = KRAKEN_ALIAS[raw] || raw;
+      let sym = KRAKEN_ALIAS[raw] || raw;
+      if (!known.has(sym) && known.has(sym.replace(/\d+$/, ''))) sym = sym.replace(/\d+$/, ''); // ex. SOL03.S = SOL staké
       if (sym === 'EUR') { cash += q; continue; }
       if (sym === 'USD') { cash += q * (await fx('USD')); continue; }
       const staked = suf.length > 0 && suf[suf.length - 1] !== 'HOLD';
