@@ -185,7 +185,8 @@ if (coins.length) {
 /* ---- Point d'historique du jour ---- */
 const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
 const items2 = items.map(({ _id, ...it }) => ({ ...it, id: it.id || _id }));
-const t = computeTotals(items2, prices);
+const settingsDoc = (await list('meta')).find((d) => d._id === 'settings') || {};
+const t = computeTotals(items2, prices, new Date(), settingsDoc.investedByType || {});
 if (items2.length) await put('snapshots', date, { date, net: t.net, gross: t.gross, debts: t.debts, gain: t.gain, byType: t.byType, byItem: t.byItem, at: now, by: 'robot' });
 await put('meta', 'status', { lastRun: now, errors, isinCount: isins.size, coinCount: coins.length });
 console.log(`Terminé. Net ${t.net} €, ${errors.length} erreur(s).`);

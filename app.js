@@ -20,7 +20,7 @@ const daysAgo = (iso) => (Date.now() - new Date(iso.length <= 10 ? iso + 'T12:00
 const shiftISO = (months) => { const d = new Date(); d.setMonth(d.getMonth() - months); return localISO(d); };
 const COLORS = { bank: '#14100e', savings: '#7a6f69', pea: '#ff4a1c', av: '#ff9a3c', cto: '#c43d1b', crypto: '#f2c230', realestate: '#2f6fdb', other: '#9bb0c9', loan: '#c42b1c' };
 
-let store, items = [], prices = {}, snaps = [], meta = {}, itemsFromServer = false, period = '1A', unsub = null;
+let store, items = [], prices = {}, snaps = [], meta = {}, settings = {}, itemsFromServer = false, period = '1A', unsub = null;
 
 function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), 2600); }
 function show(id) { for (const s of ['#boot', '#login', '#app']) $(s).hidden = s !== id; }
@@ -78,6 +78,7 @@ async function start() {
       prices: (p) => { prices = p; render(); },
       snapshots: (s) => { snaps = s; render(); },
       meta: (m) => { meta = m; renderSync(); },
+      settings: (x) => { settings = x || {}; render(); },
       error: (e) => toast(e.code === 'permission-denied' ? 'Accès refusé, ce compte n’est pas autorisé.' : 'Erreur de synchronisation'),
     });
   });
@@ -122,6 +123,7 @@ async function refreshCrypto(force) {
 }
 
 /* ---------- Calculs ---------- */
+const groupInv = () => { const g = {}; for (const [k, v] of Object.entries(settings.investedByType || {})) if (num(v) !== null) g[k] = num(v); return g; };
 const active = () => items.filter((i) => !i.archived);
 function changeOver(months, current, itemId) {
   if (!snaps.length) return null;
@@ -156,7 +158,7 @@ function chgBox(label, c, main) {
 
 function render() {
   if ($('#app').hidden) return;
-  const t = computeTotals(items, prices);
+  const t = computeTotals(items, prices, new Date(), groupInv());
   $('#netValue').textContent = money(t.net);
   const gainC = t.investedBase ? { d: t.gain, p: t.gain / t.investedBase } : null;
   $('#heroChanges').innerHTML = chgBox('Plus-value depuis l’achat', gainC, true) + chgBox('Sur 1 mois', changeOver(1, t.net)) + chgBox('Sur 1 an', changeOver(12, t.net));
@@ -197,8 +199,10 @@ function renderGroups(t) {
   $('#groups').innerHTML = TYPE_ORDER.map((k) => {
     const g = list.filter((i) => i.type === k).sort((a, b) => Math.abs(t.byItem[b.id]) - Math.abs(t.byItem[a.id]));
     if (!g.length) return '';
-    return `<section class="group"><div class="group-head"><h3>${esc(TYPES[k].label)}</h3><span class="num ${k === 'loan' ? 'down' : ''}">${money(t.byType[k])}</span></div><div class="items">${g.map((it) => {
-      const v = t.byItem[it.id], inv = itemInvested(it);
+    const gi = groupInv()[k];
+    const gline = gi != null ? `<div class="item-sub" style="padding:0 6px 8px">Investi ${money(gi)} au total · <span class="${cls(t.byType[k] - gi)}">${signed(t.byType[k] - gi)} (${pctF.format((t.byType[k] - gi) / gi)})</span> depuis l’achat</div>` : '';
+    return `<section class="group"><div class="group-head"><h3>${esc(TYPES[k].label)}</h3><span class="num ${k === 'loan' ? 'down' : ''}">${money(t.byType[k])}</span></div>${gline}<div class="items">${g.map((it) => {
+      const v = t.byItem[it.id], inv = groupInv()[it.type] != null ? null : itemInvested(it);
       let chg = '';
       if (inv !== null) { const d = v - inv; chg = `<span class="${cls(d)}">${signed(d)}${inv ? ' · ' + pctF.format(d / inv) : ''}</span>`; }
       else { const c = changeOver(1, v, it.id); if (c && Math.abs(c.d) >= 1) chg = `<span class="${it.type === 'loan' ? (c.d > 0 ? 'up' : 'down') : cls(c.d)}">${signed(c.d)} sur 1 mois</span>`; }
@@ -209,7 +213,7 @@ function renderGroups(t) {
 
 /* ---------- Graphique ---------- */
 function chartData() {
-  const t = computeTotals(items, prices), today = localISO();
+  const t = computeTotals(items, prices, new Date(), groupInv()), today = localISO();
   let pts = snaps.filter((s) => s.date !== today).map((s) => ({ date: s.date, v: s.net }));
   if (items.length) pts.push({ date: today, v: t.net });
   const from = { '1M': shiftISO(1), '6M': shiftISO(6), '1A': shiftISO(12), ALL: '0000' }[period];
@@ -270,7 +274,7 @@ $('#addBtn').addEventListener('click', () => openSheet('Ajouter', `<div class="c
 /* ---------- Détail d'un élément ---------- */
 function openDetail(id) {
   const it = items.find((i) => i.id === id); if (!it) return;
-  const v = itemValue(it, prices), inv = itemInvested(it), ty = TYPES[it.type];
+  const v = itemValue(it, prices), inv = groupInv()[it.type] != null ? null : itemInvested(it), ty = TYPES[it.type];
   const c1 = changeOver(1, v, id), c12 = changeOver(12, v, id);
   const row = (k, val, c = '') => `<dt>${esc(k)}</dt><dd class="num ${c}">${val}</dd>`;
   let kv = '';
@@ -340,7 +344,7 @@ function openEdit(src, back) {
   if (['bank', 'savings', 'other'].includes(it.type)) specific = `<div class="grid2">${money$('fValue', 'Solde / valeur (€)', it.value)}${date$('fValueDate', 'Au', it.valueDate || localISO())}</div>` + (it.type === 'other' ? `<div class="grid2">${money$('fInvested', 'Prix d’achat (€)', it.invested)}${date$('fPurchase', 'Date d’achat', it.purchaseDate)}</div>` : '');
   if (ty.lines) specific = `<div class="grid2">${money$('fInvested', it.type === 'crypto' ? 'Total investi (€)' : 'Versements nets (€)', it.invested)}${date$('fPurchase', 'Date d’ouverture', it.purchaseDate)}</div>
     <p class="help">Laissez « investi » vide pour utiliser le prix de revient des lignes.</p>
-    ${it.type !== 'crypto' ? money$('fCash', it.type === 'av' ? 'Fonds euros et liquidités (€)' : 'Liquidités (€)', it.cash) : ''}
+    ${money$('fCash', it.type === 'av' ? 'Fonds euros et liquidités (€)' : it.type === 'crypto' ? 'Euros non investis sur la plateforme (€)' : 'Liquidités (€)', it.cash)}
     <div class="section-t">Lignes</div><div id="hList"></div>
     <button type="button" class="btn small" id="hAdd">+ Ajouter une ligne</button>
     <div class="section-t">Sans détail des lignes</div>
@@ -444,6 +448,9 @@ function openSettings() {
       <dt>Dernière mise à jour des cours</dt><dd>${meta.lastRun ? esc(frDateTime(meta.lastRun)) : 'jamais'}</dd>
       <dt>Points d’historique</dt><dd>${snaps.length}</dd></dl>
     ${errs.length ? `<p class="help">Cours introuvables pour ${esc(errs.join(', '))}. Ajoutez un ticker Yahoo ou un cours manuel sur ces lignes.</p>` : ''}
+    <div class="section-t">Total investi en crypto</div>
+    <p class="help">Somme versée sur l’ensemble des portefeuilles crypto, utilisée pour la plus-value globale. Laisser vide pour un calcul portefeuille par portefeuille.</p>
+    <form id="sInvForm" class="row"><input id="sInv" inputmode="decimal" value="${esc(settings.investedByType?.crypto ?? '')}"><button class="btn small">Enregistrer</button></form>
     <div class="section-t">Face ID</div>
     <p class="help">${lockOn() ? 'Face ID est demandé à chaque ouverture et après une minute en arrière-plan.' : 'Demander Face ID à chaque ouverture de l’app sur cet iPhone.'}</p>
     <button class="btn" id="sFace">${lockOn() ? 'Désactiver Face ID' : 'Activer Face ID'}</button>
@@ -455,6 +462,12 @@ function openSettings() {
     <div id="archived"></div>
     ${store.mode !== 'local' ? '<div class="actions"><button class="btn" id="sOut">Se déconnecter</button></div>' : '<p class="help">Mode démo. Les données restent sur cet appareil tant que Firebase n’est pas configuré.</p>'}`;
   openSheet('Réglages', html, (b) => {
+    b.querySelector('#sInvForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const v = num(b.querySelector('#sInv').value);
+      await store.saveSettings({ investedByType: { ...(settings.investedByType || {}), crypto: v } });
+      toast('Enregistré');
+    };
     b.querySelector('#sFace').onclick = async () => {
       if (lockOn()) { localStorage.removeItem(LOCK_KEY); toast('Face ID désactivé'); return openSettings(); }
       if (!window.PublicKeyCredential) return toast('Face ID n’est pas disponible dans ce navigateur');

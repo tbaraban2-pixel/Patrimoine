@@ -36,7 +36,7 @@ async function firebaseStore() {
     resetPassword: (e) => A.sendPasswordResetEmail(auth, e),
     signOut: () => A.signOut(auth),
     currentEmail: () => auth.currentUser?.email || '',
-    subscribe({ items, prices, snapshots, meta, error }) {
+    subscribe({ items, prices, snapshots, meta, settings, error }) {
       const onErr = (e) => error && error(e);
       const u = [
         F.onSnapshot(F.collection(db, 'items'), (s) => items(s.docs.map((d) => ({ ...d.data(), id: d.id })), s.metadata.fromCache), onErr),
@@ -45,6 +45,7 @@ async function firebaseStore() {
         }, onErr),
         F.onSnapshot(F.query(F.collection(db, 'snapshots'), F.orderBy('date')), (s) => snapshots(s.docs.map((d) => d.data())), onErr),
         F.onSnapshot(F.doc(db, 'meta', 'status'), (s) => meta(s.exists() ? s.data() : {}), onErr),
+        F.onSnapshot(F.doc(db, 'meta', 'settings'), (s) => settings(s.exists() ? s.data() : {}), onErr),
       ];
       return () => u.forEach((f) => f());
     },
@@ -56,6 +57,7 @@ async function firebaseStore() {
     },
     deleteItem: (id) => F.deleteDoc(F.doc(db, 'items', id)),
     saveSnapshot: (snap) => F.setDoc(F.doc(db, 'snapshots', snap.date), clean(snap)),
+    saveSettings: (o) => F.setDoc(F.doc(db, 'meta', 'settings'), clean(o), { merge: true }),
     async savePrices(map) {
       const b = F.writeBatch(db);
       for (const [k, v] of Object.entries(map)) b.set(F.doc(db, 'prices', k), clean(v), { merge: true });
@@ -77,7 +79,7 @@ async function firebaseStore() {
 function localStore() {
   const KEY = 'patrimoine-demo-v1';
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
-  let state = { items: [], prices: {}, snapshots: [], meta: {}, ...load() };
+  let state = { items: [], prices: {}, snapshots: [], meta: {}, settings: {}, ...load() };
   const subs = new Set();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} subs.forEach((f) => f()); };
   return {
@@ -85,12 +87,12 @@ function localStore() {
     onAuth: (cb) => { setTimeout(() => cb({ email: 'démo' }), 0); return () => {}; },
     signIn: async () => {}, signUp: async () => {}, resetPassword: async () => {}, signOut: async () => {},
     currentEmail: () => 'mode démo',
-    subscribe({ items, prices, snapshots, meta }) {
+    subscribe({ items, prices, snapshots, meta, settings }) {
       const push = () => {
         items(state.items.map((x) => ({ ...x })), false);
         prices({ ...state.prices });
         snapshots([...state.snapshots].sort((a, b) => a.date.localeCompare(b.date)));
-        meta(state.meta);
+        meta(state.meta); settings(state.settings || {});
       };
       subs.add(push); setTimeout(push, 0);
       return () => subs.delete(push);
@@ -107,6 +109,7 @@ function localStore() {
       for (const s of data.snapshots || []) state.snapshots = state.snapshots.filter((x) => x.date !== s.date).concat(s);
       save();
     },
+    async saveSettings(o) { state.settings = { ...(state.settings || {}), ...o }; save(); },
     async savePrices(p) { state.prices = { ...state.prices, ...p }; save(); },
   };
 }

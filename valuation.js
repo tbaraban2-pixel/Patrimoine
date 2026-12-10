@@ -86,7 +86,8 @@ export function itemInvested(item) {
   return null;
 }
 
-export function computeTotals(items, prices, today = new Date()) {
+// groupInvested : montant investi global par type (ex. { crypto: 108977 }) quand l'argent a circulé entre portefeuilles.
+export function computeTotals(items, prices, today = new Date(), groupInvested = {}) {
   const byType = {}, byItem = {};
   let gross = 0, debts = 0, gain = 0, investedBase = 0;
   for (const it of items) {
@@ -95,8 +96,12 @@ export function computeTotals(items, prices, today = new Date()) {
     byItem[it.id] = Math.round(v * 100) / 100;
     byType[it.type] = (byType[it.type] || 0) + v;
     if (v < 0) debts += -v; else gross += v;
-    const inv = itemInvested(it);
+    const inv = groupInvested[it.type] != null ? null : itemInvested(it);
     if (inv !== null) { gain += v - inv; investedBase += inv; }
+  }
+  for (const [k, inv] of Object.entries(groupInvested)) {
+    if (inv == null || !byType[k]) continue;
+    gain += byType[k] - inv; investedBase += inv;
   }
   for (const k in byType) byType[k] = Math.round(byType[k] * 100) / 100;
   return {
