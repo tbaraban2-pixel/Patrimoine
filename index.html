@@ -59,10 +59,21 @@
   </header>
 
   <section class="hero">
-    <div class="hero-label">Patrimoine net</div>
+    <div class="row between hero-top">
+      <div class="hero-label">Patrimoine net</div>
+      <button class="eye-btn" id="maskBtn" aria-pressed="false">Masquer</button>
+    </div>
     <div id="netValue" class="hero-value">–</div>
-    <div id="heroChanges" class="changes"></div>
+    <div class="hero-parts">
+      <div><div class="hero-label">Financier</div><div id="finValue" class="part-value">–</div></div>
+      <div><div class="hero-label">Immobilier</div><div id="immoValue" class="part-value">–</div></div>
+    </div>
     <div id="heroSplit" class="muted tiny split"></div>
+  </section>
+
+  <section class="card chart-card">
+    <button class="fold" id="gainToggle" aria-expanded="false" aria-controls="gainBody"><h2>Plus-values</h2><span class="fold-hint">Afficher</span></button>
+    <div id="gainBody" class="fold-body" hidden><div id="heroChanges" class="changes"></div></div>
   </section>
 
   <section class="card chart-card">

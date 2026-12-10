@@ -153,3 +153,10 @@ main { max-width: 720px; margin: 0 auto; padding: calc(8px + var(--safe-t)) 14px
   .chg.main { grid-column: 1 / -1; }
   .chg.main .chg-v { font-size: 26px; }
 }
+
+.hero-top { align-items: center; }
+.eye-btn { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; min-height: 36px; color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.eye-btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.hero-parts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.part-value { font: 800 28px/1.1 var(--head); font-variant-numeric: tabular-nums; margin-top: 2px; }
+.fold-body { padding: 0 16px 16px; }
