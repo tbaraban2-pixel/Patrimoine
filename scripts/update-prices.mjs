@@ -1,5 +1,6 @@
 // Tâche quotidienne (GitHub Actions) : met à jour les cours puis enregistre un point d'historique.
 // Node 20+, aucune dépendance. Variables d'environnement : ROBOT_EMAIL, ROBOT_PASSWORD.
+import { createHash, createHmac } from 'node:crypto';
 import { firebaseConfig } from '../config.js';
 import { computeTotals, priceKey } from '../valuation.js';
 
@@ -147,6 +148,59 @@ const oldPrices = Object.fromEntries((await list('prices')).map((p) => [p._id, p
 const prices = { ...oldPrices };
 const errors = [];
 const now = new Date().toISOString();
+
+/* ---- Kraken : quantités lues avec une clé « lecture seule » (secrets KRAKEN_KEY / KRAKEN_SECRET) ---- */
+const KRAKEN_ALIAS = { XXBT: 'BTC', XBT: 'BTC', XETH: 'ETH', ETH2: 'ETH', XXRP: 'XRP', XXDG: 'DOGE', XDG: 'DOGE', XLTC: 'LTC', XXLM: 'XLM', XETC: 'ETC', XXMR: 'XMR', XZEC: 'ZEC', XREP: 'REP', XMLN: 'MLN', ZEUR: 'EUR', ZUSD: 'USD', ZGBP: 'GBP', ZCHF: 'CHF' };
+async function krakenBalance() {
+  const path = '/0/private/Balance', nonce = String(Date.now() * 1000), body = 'nonce=' + nonce;
+  const sig = createHmac('sha512', Buffer.from(process.env.KRAKEN_SECRET, 'base64'))
+    .update(Buffer.concat([Buffer.from(path), createHash('sha256').update(nonce + body).digest()])).digest('base64');
+  const r = await fetch('https://api.kraken.com' + path, { method: 'POST', headers: { 'API-Key': process.env.KRAKEN_KEY, 'API-Sign': sig, 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+  const j = await r.json();
+  if (j.error?.length) throw new Error(j.error.join(', '));
+  return j.result || {};
+}
+async function cgIdFor(sym, known) {
+  if (known.has(sym)) return known.get(sym);
+  try {
+    const j = await (await fetch('https://api.coingecko.com/api/v3/search?query=' + encodeURIComponent(sym))).json();
+    const c = (j.coins || []).filter((x) => x.symbol?.toUpperCase() === sym && x.market_cap_rank).sort((a, b) => a.market_cap_rank - b.market_cap_rank)[0];
+    await sleep(1500);
+    return c?.id || '';
+  } catch { return ''; }
+}
+const krakenItem = items.find((i) => i.type === 'crypto' && /kraken/i.test(`${i.institution} ${i.name}`));
+if (process.env.KRAKEN_KEY && process.env.KRAKEN_SECRET && krakenItem) {
+  try {
+    const bal = await krakenBalance();
+    const known = new Map((krakenItem.holdings || []).filter((h) => h.code).map((h) => [String(h.label || '').split(' ')[0].toUpperCase(), h.code]));
+    const agg = new Map(); let cash = 0;
+    for (const [asset, amount] of Object.entries(bal)) {
+      const q = Number(amount); if (!(q > 0)) continue;
+      const [raw, ...suf] = asset.split('.');
+      const sym = KRAKEN_ALIAS[raw] || raw;
+      if (sym === 'EUR') { cash += q; continue; }
+      if (sym === 'USD') { cash += q * (await fx('USD')); continue; }
+      const staked = suf.length > 0 && suf[suf.length - 1] !== 'HOLD';
+      const key = sym + (staked ? ' (staké)' : '');
+      agg.set(key, { sym, staked, qty: (agg.get(key)?.qty || 0) + q });
+    }
+    const holdings = [];
+    for (const [label, a] of agg) {
+      const code = await cgIdFor(a.sym, known);
+      const p = code ? oldPrices['cg_' + code]?.price : null;
+      if (p != null && a.qty * p < 1) continue; // poussière de moins d'1 €
+      const prev = (krakenItem.holdings || []).find((h) => h.label === label);
+      holdings.push({ id: prev?.id || 'k_' + label.replace(/\W+/g, '_'), kind: 'crypto', code, label, qty: Math.round(a.qty * 1e8) / 1e8, pru: prev?.pru ?? null, ...(code ? {} : { manualPrice: prev?.manualPrice ?? null }) });
+    }
+    const { _id, ...rest } = krakenItem;
+    Object.assign(krakenItem, { holdings, cash: Math.round(cash * 100) / 100 });
+    await put('items', _id, { ...rest, id: rest.id || _id, holdings, cash: krakenItem.cash, syncedAt: now, updatedAt: now, updatedBy: 'Kraken (automatique)' });
+    console.log('Kraken :', holdings.length, 'lignes, euros', krakenItem.cash);
+  } catch (e) {
+    errors.push('kraken'); console.log('Échec Kraken', e.message);
+  }
+}
 
 const lines = items.flatMap((i) => i.holdings || []).filter((h) => h.code);
 const isins = new Map();

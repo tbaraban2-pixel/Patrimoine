@@ -20,6 +20,8 @@ jobs:
           ROBOT_EMAIL: ${{ secrets.ROBOT_EMAIL }}
           ROBOT_PASSWORD: ${{ secrets.ROBOT_PASSWORD }}
           EODHD_KEY: ${{ secrets.EODHD_KEY }}
+          KRAKEN_KEY: ${{ secrets.KRAKEN_KEY }}
+          KRAKEN_SECRET: ${{ secrets.KRAKEN_SECRET }}
       # GitHub met en pause les tâches planifiées après 60 jours sans activité sur le dépôt.
       # Un petit commit deux fois par mois garde la mise à jour des cours active.
       - name: Garder le dépôt actif
