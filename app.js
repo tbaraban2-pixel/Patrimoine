@@ -1,0 +1,479 @@
+import { createStore, newId } from './store.js';
+import {
+  TYPES, TYPE_ORDER, num, priceKey, holdingPrice, holdingValue, itemValue, itemInvested,
+  computeTotals, localISO, snapshotAtOrBefore, loanOutstanding, hasLines,
+} from './valuation.js';
+
+{
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const eur0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const eur2 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 8 });
+const pctF = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' });
+const money = (v, d = 0) => (d ? eur2 : eur0).format(v || 0);
+const signed = (v, d = 0) => (v > 0 ? '+' : v < 0 ? '−' : '') + (d ? eur2 : eur0).format(Math.abs(v || 0));
+const cls = (v) => (v > 0.005 ? 'up' : v < -0.005 ? 'down' : '');
+const frDate = (iso) => { if (!iso) return ''; const d = new Date(iso.length <= 10 ? iso + 'T12:00:00' : iso); return isNaN(d) ? '' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }); };
+const frDateTime = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+const daysAgo = (iso) => (Date.now() - new Date(iso.length <= 10 ? iso + 'T12:00:00' : iso)) / 864e5;
+const shiftISO = (months) => { const d = new Date(); d.setMonth(d.getMonth() - months); return localISO(d); };
+const COLORS = { bank: '#14100e', savings: '#7a6f69', pea: '#ff4a1c', av: '#ff9a3c', cto: '#c43d1b', crypto: '#f2c230', realestate: '#2f6fdb', other: '#9bb0c9', loan: '#c42b1c' };
+
+let store, items = [], prices = {}, snaps = [], meta = {}, itemsFromServer = false, period = '1A', unsub = null;
+
+function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), 2600); }
+function show(id) { for (const s of ['#boot', '#login', '#app']) $(s).hidden = s !== id; }
+
+/* ---------- Face ID (passkey locale) ---------- */
+const LOCK_KEY = 'patrimoine-faceid';
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
+const lockOn = () => { try { return !!localStorage.getItem(LOCK_KEY); } catch { return false; } };
+async function enableFaceId() {
+  const email = store.currentEmail() || 'patrimoine';
+  const cred = await navigator.credentials.create({ publicKey: {
+    challenge: rand(32), rp: { name: 'Patrimoine' },
+    user: { id: rand(16), name: email, displayName: email },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+    timeout: 60000,
+  } });
+  localStorage.setItem(LOCK_KEY, b64(cred.rawId));
+}
+async function unlock() {
+  $('#lockMsg').textContent = '';
+  try {
+    await navigator.credentials.get({ publicKey: {
+      challenge: rand(32), userVerification: 'required', timeout: 60000,
+      allowCredentials: [{ type: 'public-key', id: unb64(localStorage.getItem(LOCK_KEY)) }],
+    } });
+    $('#lock').hidden = true;
+  } catch (e) {
+    $('#lockMsg').textContent = 'Déverrouillage annulé. Touchez le bouton pour réessayer.';
+  }
+}
+function lockNow() { if (lockOn()) { $('#lock').hidden = false; closeSheet(); } }
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (hiddenAt && Date.now() - hiddenAt > 60000) { lockNow(); unlock(); }
+});
+$('#unlockBtn').addEventListener('click', unlock);
+
+/* ---------- Démarrage et connexion ---------- */
+async function start() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  try { store = await createStore(); } catch (e) {
+    $('#boot').textContent = 'Impossible de charger l’application. Vérifiez la connexion puis rouvrez-la.'; return;
+  }
+  store.onAuth((user) => {
+    if (unsub) { unsub(); unsub = null; }
+    if (!user) { show('#login'); return; }
+    show('#app');
+    if (lockOn()) { $('#lock').hidden = false; unlock(); }
+    unsub = store.subscribe({
+      items: (list, fromCache) => { items = list; itemsFromServer = itemsFromServer || !fromCache; render(); refreshCrypto(); },
+      prices: (p) => { prices = p; render(); },
+      snapshots: (s) => { snaps = s; render(); },
+      meta: (m) => { meta = m; renderSync(); },
+      error: (e) => toast(e.code === 'permission-denied' ? 'Accès refusé, ce compte n’est pas autorisé.' : 'Erreur de synchronisation'),
+    });
+  });
+}
+
+const lMsg = (t, ok) => { $('#lMsg').textContent = t; $('#lMsg').className = 'msg' + (ok ? ' ok' : ''); };
+const authErr = (e) => ({
+  'auth/invalid-credential': 'E-mail ou mot de passe incorrect.', 'auth/wrong-password': 'Mot de passe incorrect.',
+  'auth/user-not-found': 'Compte inconnu. Utilisez « Créer mon compte ».', 'auth/email-already-in-use': 'Ce compte existe déjà, connectez-vous.',
+  'auth/weak-password': 'Mot de passe trop court (6 caractères minimum).', 'auth/invalid-email': 'Adresse e-mail invalide.',
+  'auth/too-many-requests': 'Trop de tentatives, réessayez dans quelques minutes.', 'auth/network-request-failed': 'Pas de connexion réseau.',
+}[e.code] || 'Erreur ' + (e.code || e.message));
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault(); lMsg('');
+  try { await store.signIn($('#lEmail').value.trim(), $('#lPass').value); } catch (err) { lMsg(authErr(err)); }
+});
+$('#lSignup').addEventListener('click', async () => {
+  lMsg('');
+  try { await store.signUp($('#lEmail').value.trim(), $('#lPass').value); } catch (err) { lMsg(authErr(err)); }
+});
+$('#lReset').addEventListener('click', async () => {
+  const em = $('#lEmail').value.trim();
+  if (!em) return lMsg('Saisissez d’abord votre e-mail.');
+  try { await store.resetPassword(em); lMsg('E-mail de réinitialisation envoyé.', true); } catch (err) { lMsg(authErr(err)); }
+});
+
+/* ---------- Cours crypto en direct (CoinGecko) ---------- */
+let cryptoFetchedAt = 0;
+async function refreshCrypto(force) {
+  const ids = [...new Set(items.filter((i) => !i.archived).flatMap((i) => (i.holdings || []).filter((h) => h.kind === 'crypto' && h.code).map((h) => h.code.toLowerCase())))];
+  if (!ids.length || !navigator.onLine) return;
+  const fresh = ids.every((id) => prices['cg_' + id] && daysAgo(prices['cg_' + id].updatedAt || '2000-01-01') < 15 / 1440);
+  if (!force && (fresh || Date.now() - cryptoFetchedAt < 5 * 60000)) return;
+  cryptoFetchedAt = Date.now();
+  try {
+    const r = await fetch('https://api.coingecko.com/api/v3/simple/price?vs_currencies=eur&include_24hr_change=true&ids=' + encodeURIComponent(ids.join(',')));
+    if (!r.ok) return;
+    const j = await r.json(), out = {}, now = new Date().toISOString();
+    for (const id of ids) if (j[id] && j[id].eur != null) out['cg_' + id] = { price: j[id].eur, currency: 'EUR', change24h: j[id].eur_24h_change ?? null, updatedAt: now, source: 'CoinGecko' };
+    if (Object.keys(out).length) await store.savePrices(out);
+  } catch {}
+}
+
+/* ---------- Calculs ---------- */
+const active = () => items.filter((i) => !i.archived);
+function changeOver(months, current, itemId) {
+  if (!snaps.length) return null;
+  const target = shiftISO(months);
+  const pick = (s) => (itemId ? s.byItem?.[itemId] : s.net);
+  let base = snapshotAtOrBefore(snaps, target), partial = false;
+  if (!base || pick(base) == null) {
+    base = snaps.find((s) => pick(s) != null && s.date < localISO());
+    partial = true;
+  }
+  if (!base || pick(base) == null) return null;
+  const b = pick(base), d = current - b;
+  return { d, p: b ? d / Math.abs(b) : null, since: partial ? base.date : null };
+}
+
+let snapTimer;
+function maybeSnapshot(t) {
+  if (!itemsFromServer || !items.length) return;
+  clearTimeout(snapTimer);
+  snapTimer = setTimeout(() => {
+    const today = localISO(), cur = snaps.find((s) => s.date === today);
+    if (cur && Math.abs(cur.net - t.net) < 0.5 && JSON.stringify(cur.byItem) === JSON.stringify(t.byItem)) return;
+    store.saveSnapshot({ date: today, net: t.net, gross: t.gross, debts: t.debts, gain: t.gain, byType: t.byType, byItem: t.byItem, at: new Date().toISOString(), by: 'app' }).catch(() => {});
+  }, 2500);
+}
+
+/* ---------- Rendu principal ---------- */
+function chgBox(label, c, main) {
+  if (!c) return `<div class="chg${main ? ' main' : ''}"><div class="chg-l">${esc(label)}</div><div class="chg-v">–</div><div class="chg-p muted">pas encore d'historique</div></div>`;
+  return `<div class="chg${main ? ' main' : ''}"><div class="chg-l">${esc(label)}</div><div class="chg-v ${cls(c.d)}">${signed(c.d)}</div><div class="chg-p ${cls(c.d)}">${c.p != null ? pctF.format(c.p) : ''}${c.since ? ` <span class="muted">depuis le ${esc(frDate(c.since))}</span>` : ''}</div></div>`;
+}
+
+function render() {
+  if ($('#app').hidden) return;
+  const t = computeTotals(items, prices);
+  $('#netValue').textContent = money(t.net);
+  const gainC = t.investedBase ? { d: t.gain, p: t.gain / t.investedBase } : null;
+  $('#heroChanges').innerHTML = chgBox('Plus-value depuis l’achat', gainC, true) + chgBox('Sur 1 mois', changeOver(1, t.net)) + chgBox('Sur 1 an', changeOver(12, t.net));
+  $('#heroSplit').textContent = t.debts ? `Actifs ${money(t.gross)} · Dettes ${money(t.debts)}` : '';
+  renderAlloc(t); renderGroups(t); drawChart(); renderSync();
+  maybeSnapshot(t);
+}
+
+function renderSync() {
+  const el = $('#syncInfo'); if (!el) return;
+  const parts = [];
+  if (store?.mode === 'local') parts.push('Mode démo, données sur cet appareil');
+  else if (meta.lastRun) parts.push('Cours du ' + frDateTime(meta.lastRun));
+  el.textContent = parts.join(' · ');
+}
+
+function renderAlloc(t) {
+  const rows = TYPE_ORDER.filter((k) => k !== 'loan' && (t.byType[k] || 0) > 0).map((k) => ({ k, v: t.byType[k] }));
+  const tot = rows.reduce((s, r) => s + r.v, 0) || 1;
+  $('#allocBar').innerHTML = rows.map((r) => `<span style="width:${(r.v / tot) * 100}%;background:${COLORS[r.k]}"></span>`).join('');
+  $('#allocList').innerHTML = rows.map((r) => `<div class="alloc-row"><span class="dot" style="background:${COLORS[r.k]}"></span><span>${esc(TYPES[r.k].label)}</span><span class="num">${money(r.v)}</span><span class="pct num">${Math.round((r.v / tot) * 100)} %</span></div>`).join('')
+    + (t.debts ? `<div class="alloc-row"><span class="dot" style="background:${COLORS.loan}"></span><span>Dettes</span><span class="num down">−${money(t.debts)}</span><span class="pct"></span></div>` : '');
+  $('#allocBar').closest('.card').hidden = !rows.length;
+}
+
+function itemSub(it) {
+  const bits = [it.institution, it.owner && it.owner !== 'Commun' ? it.owner : ''].filter(Boolean);
+  if (!hasLines(it) && it.type !== 'loan' && it.valueDate && daysAgo(it.valueDate) > 45) bits.push(`<span class="stale">valeur du ${esc(frDate(it.valueDate))}</span>`);
+  return bits.map((b) => (b.startsWith('<span') ? b : esc(b))).join(' · ');
+}
+
+function renderGroups(t) {
+  const list = active();
+  $('#empty').hidden = list.length > 0;
+  if (!list.length) {
+    $('#empty').innerHTML = `<h2>Aucun élément pour l'instant</h2><p class="muted">Ajoutez un premier compte, placement, bien ou crédit.</p><div class="types">${TYPE_ORDER.map((k) => `<button class="btn small" data-new="${k}">${esc(TYPES[k].one)}</button>`).join('')}</div>`;
+  }
+  $('#groups').innerHTML = TYPE_ORDER.map((k) => {
+    const g = list.filter((i) => i.type === k).sort((a, b) => Math.abs(t.byItem[b.id]) - Math.abs(t.byItem[a.id]));
+    if (!g.length) return '';
+    return `<section class="group"><div class="group-head"><h3>${esc(TYPES[k].label)}</h3><span class="num ${k === 'loan' ? 'down' : ''}">${money(t.byType[k])}</span></div><div class="items">${g.map((it) => {
+      const v = t.byItem[it.id], inv = itemInvested(it);
+      let chg = '';
+      if (inv !== null) { const d = v - inv; chg = `<span class="${cls(d)}">${signed(d)}${inv ? ' · ' + pctF.format(d / inv) : ''}</span>`; }
+      else { const c = changeOver(1, v, it.id); if (c && Math.abs(c.d) >= 1) chg = `<span class="${it.type === 'loan' ? (c.d > 0 ? 'up' : 'down') : cls(c.d)}">${signed(c.d)} sur 1 mois</span>`; }
+      return `<button class="item" data-open="${esc(it.id)}"><span class="item-name">${esc(it.name)}</span><span class="item-val num">${money(v)}</span><span class="item-sub">${itemSub(it)}</span><span class="item-chg num">${chg}</span></button>`;
+    }).join('')}</div></section>`;
+  }).join('');
+}
+
+/* ---------- Graphique ---------- */
+function chartData() {
+  const t = computeTotals(items, prices), today = localISO();
+  let pts = snaps.filter((s) => s.date !== today).map((s) => ({ date: s.date, v: s.net }));
+  if (items.length) pts.push({ date: today, v: t.net });
+  const from = { '1M': shiftISO(1), '6M': shiftISO(6), '1A': shiftISO(12), ALL: '0000' }[period];
+  return pts.filter((p) => p.date >= from);
+}
+function drawChart() {
+  const svg = $('#chart'), W = svg.clientWidth, H = svg.clientHeight;
+  if (!W || !H) return;
+  const pts = chartData();
+  $('#chartNote').textContent = pts.length < 2 ? 'La courbe se construit d’elle-même, un point par jour à partir d’aujourd’hui.' : '';
+  if (!pts.length) { svg.innerHTML = ''; return; }
+  const t0 = new Date(pts[0].date + 'T12:00:00').getTime(), t1 = new Date(pts.at(-1).date + 'T12:00:00').getTime();
+  let lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v));
+  const pad = (hi - lo) * 0.15 || Math.abs(hi) * 0.05 || 1; lo -= pad; hi += pad;
+  const top = 34, bot = 24;
+  const x = (d) => (t1 === t0 ? W / 2 : ((new Date(d + 'T12:00:00').getTime() - t0) / (t1 - t0)) * W);
+  const y = (v) => top + (1 - (v - lo) / (hi - lo)) * (H - top - bot);
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.date).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+  const area = pts.length > 1 ? `${line}L${W},${H - bot}L0,${H - bot}Z` : '';
+  const k = (v) => (Math.abs(hi) >= 1e6 ? (v / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' M€' : (v / 1e3).toLocaleString('fr-FR', { maximumFractionDigits: hi - lo < 2e4 ? 1 : 0 }) + ' k€');
+  const grid = [0.25, 0.75].map((f) => { const v = lo + (hi - lo) * (1 - f) ; const yy = top + f * (H - top - bot); return `<line x1="0" x2="${W}" y1="${yy}" y2="${yy}" stroke="currentColor" opacity=".12"/><text x="${W - 8}" y="${yy - 5}" text-anchor="end" font-size="11" fill="currentColor" opacity=".55">${esc(k(v))}</text>`; }).join('');
+  const lab = W > 360 ? `<text x="8" y="${H - 6}" font-size="11" fill="currentColor" opacity=".55">${esc(frDate(pts[0].date))}</text><text x="${W - 8}" y="${H - 6}" font-size="11" text-anchor="end" fill="currentColor" opacity=".55">Aujourd’hui</text>` : '';
+  svg.innerHTML = `<defs><linearGradient id="ga" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ff4a1c" stop-opacity=".9"/><stop offset="1" stop-color="#ff4a1c" stop-opacity=".25"/></linearGradient></defs>${grid}${area ? `<path d="${area}" fill="url(#ga)"/>` : ''}<path d="${line}" fill="none" stroke="#ff4a1c" stroke-width="2.5" stroke-linejoin="round"/>${pts.length === 1 ? `<circle cx="${x(pts[0].date)}" cy="${y(pts[0].v)}" r="5" fill="#ff4a1c"/>` : ''}${lab}<line id="cx" y1="${top - 6}" y2="${H - bot}" stroke="currentColor" opacity="0"/>`;
+  svg.onpointermove = svg.onpointerdown = (e) => {
+    const r = svg.getBoundingClientRect(), px = e.clientX - r.left;
+    let best = pts[0]; for (const p of pts) if (Math.abs(x(p.date) - px) < Math.abs(x(best.date) - px)) best = p;
+    const tip = $('#chartTip'), cx = x(best.date);
+    tip.hidden = false; tip.textContent = `${frDate(best.date)} · ${money(best.v)}`;
+    tip.style.left = Math.min(Math.max(cx, 80), W - 80) + 'px';
+    const l = svg.querySelector('#cx'); l.setAttribute('x1', cx); l.setAttribute('x2', cx); l.setAttribute('opacity', '.35');
+  };
+  svg.onpointerleave = () => { $('#chartTip').hidden = true; svg.querySelector('#cx')?.setAttribute('opacity', '0'); };
+}
+const chartRO = new ResizeObserver(() => drawChart()); chartRO.observe($('#chartFig'));
+$('#periodSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-p]'); if (!b) return;
+  period = b.dataset.p; for (const x of $('#periodSeg').children) x.classList.toggle('on', x === b); drawChart();
+});
+
+/* ---------- Panneaux ---------- */
+let sheetStack = [];
+function openSheet(title, html, onMount, back) {
+  if (!back) sheetStack = [];
+  $('#sheetTitle').textContent = title; $('#sheetBody').innerHTML = html; $('#sheetWrap').hidden = false;
+  $('#sheetBack').style.visibility = back ? 'visible' : 'hidden'; $('#sheetBack').onclick = back || null;
+  $('#sheetBody').scrollTop = 0; onMount && onMount($('#sheetBody'));
+}
+function closeSheet() { $('#sheetWrap').hidden = true; $('#sheetBody').innerHTML = ''; }
+$('#sheetClose').addEventListener('click', closeSheet);
+$('#sheetWrap').addEventListener('click', (e) => { if (e.target === $('#sheetWrap')) closeSheet(); });
+
+document.addEventListener('click', (e) => {
+  const o = e.target.closest('[data-open]'); if (o) return openDetail(o.dataset.open);
+  const n = e.target.closest('[data-new]'); if (n) return openEdit({ type: n.dataset.new });
+});
+$('#addBtn').addEventListener('click', () => openSheet('Ajouter', `<div class="choice">${TYPE_ORDER.map((k) => `<button class="btn" data-new="${k}">${esc(TYPES[k].one)}</button>`).join('')}</div>`));
+
+/* ---------- Détail d'un élément ---------- */
+function openDetail(id) {
+  const it = items.find((i) => i.id === id); if (!it) return;
+  const v = itemValue(it, prices), inv = itemInvested(it), ty = TYPES[it.type];
+  const c1 = changeOver(1, v, id), c12 = changeOver(12, v, id);
+  const row = (k, val, c = '') => `<dt>${esc(k)}</dt><dd class="num ${c}">${val}</dd>`;
+  let kv = '';
+  if (inv !== null) kv += row(it.type === 'realestate' ? 'Prix d’achat' : 'Investi', money(inv)) + row('Depuis l’achat', `${signed(v - inv)}${inv ? ' (' + pctF.format((v - inv) / inv) + ')' : ''}`, cls(v - inv));
+  if (c1) kv += row('Sur 1 mois' + (c1.since ? ' (depuis le ' + frDate(c1.since) + ')' : ''), signed(c1.d), it.type === 'loan' ? '' : cls(c1.d));
+  if (c12 && !c12.since) kv += row('Sur 1 an', signed(c12.d), it.type === 'loan' ? '' : cls(c12.d));
+  if (it.type === 'loan') {
+    kv += row('Capital restant dû estimé', money(loanOutstanding(it), 2));
+    if (it.outstandingDate) kv += row('Dernier relevé', `${money(num(it.outstanding), 2)} au ${esc(frDate(it.outstandingDate))}`);
+    if (num(it.rate) !== null) kv += row('Taux', esc(String(it.rate).replace('.', ',')) + ' %');
+    if (num(it.monthly)) kv += row('Mensualité', money(num(it.monthly), 2));
+    if (it.endDate) kv += row('Fin', esc(frDate(it.endDate)));
+  }
+  const linked = items.find((x) => x.id === it.linkedId || x.linkedId === it.id);
+  if (linked) kv += row(linked.type === 'loan' ? 'Valeur nette du crédit' : 'Bien financé', linked.type === 'loan' ? money(v + itemValue(linked, prices)) : esc(linked.name));
+  if (!hasLines(it) && it.valueDate && it.type !== 'loan') kv += row('Valeur au', esc(frDate(it.valueDate)));
+  if (it.purchaseDate) kv += row(it.type === 'realestate' ? 'Acheté le' : 'Ouvert le', esc(frDate(it.purchaseDate)));
+  if (num(it.cash)) kv += row(it.type === 'av' ? 'Fonds euros et liquidités' : 'Liquidités', money(num(it.cash), 2));
+
+  let lines = '';
+  if (hasLines(it)) {
+    lines = `<div class="section-t">Lignes</div><div class="lines">${it.holdings.map((h) => {
+      const hp = holdingPrice(h, prices), hv = holdingValue(h, prices), pru = num(h.pru), q = num(h.qty) || 0;
+      const g = pru !== null ? hv - pru * q : null;
+      const p = prices[priceKey(h)];
+      return `<div class="line"><span class="item-name">${esc(h.label || h.code)}</span><span class="num item-val">${money(hv, 2)}</span>
+        <span class="item-sub">${esc(nf.format(q))} × ${money(hp.price, 2)} <span class="${hp.source === 'auto' ? '' : 'stale'}">(${esc(hp.source === 'auto' ? (p?.source || 'auto') + ', ' + frDateTime(hp.at) : hp.source)})</span>${h.kind !== 'crypto' && h.code ? ' · ' + esc(h.code) : ''}${p?.error ? ' · <span class="stale">cours introuvable</span>' : ''}</span>
+        <span class="item-chg num ${g !== null ? cls(g) : ''}">${g !== null ? signed(g) + (pru ? ' · ' + pctF.format(g / (pru * q || 1)) : '') : ''}</span></div>`;
+    }).join('')}</div>`;
+  }
+  const quick = !hasLines(it) ? `<div class="section-t">Mise à jour rapide</div>
+    <form id="quickForm" class="h-edit"><div class="grid2">
+      <label>${it.type === 'loan' ? 'Capital restant dû' : 'Nouvelle valeur'}<input id="qVal" inputmode="decimal" placeholder="${esc(it.type === 'loan' ? it.outstanding ?? '' : it.value ?? '')}"></label>
+      <label>Date<input id="qDate" type="date" value="${localISO()}"></label></div>
+      <button class="btn primary">Enregistrer</button></form>` : '';
+  const html = `<div class="muted">${esc(ty.one)}${it.institution ? ' · ' + esc(it.institution) : ''}${it.owner ? ' · ' + esc(it.owner) : ''}</div>
+    <div class="big ${it.type === 'loan' ? 'down' : ''}">${money(v)}</div>
+    ${kv ? `<dl class="kv">${kv}</dl>` : ''}${lines}${quick}
+    ${it.notes ? `<div class="section-t">Notes</div><p>${esc(it.notes)}</p>` : ''}
+    ${it.updatedAt ? `<p class="help">Modifié le ${esc(frDateTime(it.updatedAt))}${it.updatedBy ? ' par ' + esc(it.updatedBy) : ''}</p>` : ''}
+    <div class="actions"><button class="btn primary" id="editBtn">Modifier</button></div>`;
+  openSheet(it.name, html, (b) => {
+    b.querySelector('#editBtn').onclick = () => openEdit(it, () => openDetail(id));
+    const qf = b.querySelector('#quickForm');
+    if (qf) qf.onsubmit = async (e) => {
+      e.preventDefault();
+      const val = num(b.querySelector('#qVal').value), d = b.querySelector('#qDate').value || localISO();
+      if (val === null) return toast('Saisissez un montant');
+      const upd = it.type === 'loan' ? { ...it, outstanding: val, outstandingDate: d } : { ...it, value: val, valueDate: d };
+      await store.saveItem(upd); toast('Enregistré'); openDetail(id);
+    };
+  });
+}
+
+/* ---------- Formulaire ---------- */
+const field = (id, label, val, attrs = '') => `<label>${esc(label)}<input id="${id}" value="${esc(val ?? '')}" ${attrs}></label>`;
+const money$ = (id, label, val) => field(id, label, val, 'inputmode="decimal" autocomplete="off"');
+const date$ = (id, label, val) => field(id, label, val, 'type="date"');
+
+function openEdit(src, back) {
+  const it = JSON.parse(JSON.stringify(src)); const ty = TYPES[it.type];
+  it.holdings = it.holdings || [];
+  if (!it.owner) it.owner = 'Commun';
+  const owners = [...new Set(['Commun', ...items.map((i) => i.owner).filter(Boolean)])];
+  const linkable = items.filter((x) => x.id !== it.id && (it.type === 'loan' ? x.type === 'realestate' : x.type === 'loan'));
+  let specific = '';
+  if (['bank', 'savings', 'other'].includes(it.type)) specific = `<div class="grid2">${money$('fValue', 'Solde / valeur (€)', it.value)}${date$('fValueDate', 'Au', it.valueDate || localISO())}</div>` + (it.type === 'other' ? `<div class="grid2">${money$('fInvested', 'Prix d’achat (€)', it.invested)}${date$('fPurchase', 'Date d’achat', it.purchaseDate)}</div>` : '');
+  if (ty.lines) specific = `<div class="grid2">${money$('fInvested', it.type === 'crypto' ? 'Total investi (€)' : 'Versements nets (€)', it.invested)}${date$('fPurchase', 'Date d’ouverture', it.purchaseDate)}</div>
+    <p class="help">Laissez « investi » vide pour utiliser le prix de revient des lignes.</p>
+    ${it.type !== 'crypto' ? money$('fCash', it.type === 'av' ? 'Fonds euros et liquidités (€)' : 'Liquidités (€)', it.cash) : ''}
+    <div class="section-t">Lignes</div><div id="hList"></div>
+    <button type="button" class="btn small" id="hAdd">+ Ajouter une ligne</button>
+    <div class="section-t">Sans détail des lignes</div>
+    <div class="grid2">${money$('fValue', 'Valeur totale (€)', it.value)}${date$('fValueDate', 'Au', it.valueDate || localISO())}</div>
+    <p class="help">Utilisé uniquement s’il n’y a aucune ligne.</p>`;
+  if (it.type === 'realestate') specific = `<div class="grid2">${money$('fValue', 'Estimation actuelle (€)', it.value)}${date$('fValueDate', 'Estimée le', it.valueDate || localISO())}</div>
+    <div class="grid2">${money$('fInvested', 'Prix d’achat frais inclus (€)', it.invested)}${date$('fPurchase', 'Date d’achat', it.purchaseDate)}</div>`;
+  if (it.type === 'loan') specific = `<div class="grid2">${money$('fOut', 'Capital restant dû (€)', it.outstanding)}${date$('fOutDate', 'Au', it.outstandingDate || localISO())}</div>
+    <div class="grid2">${money$('fRate', 'Taux annuel (%)', it.rate)}${money$('fMonthly', 'Mensualité hors assurance (€)', it.monthly)}</div>
+    ${date$('fEnd', 'Date de fin', it.endDate)}
+    <p class="help">Avec le taux et la mensualité, le capital restant dû baisse automatiquement chaque mois.</p>`;
+  const link = linkable.length ? `<label>${it.type === 'loan' ? 'Bien financé' : 'Crédit associé'}<select id="fLink"><option value="">Aucun</option>${linkable.map((x) => `<option value="${esc(x.id)}" ${x.id === it.linkedId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : '';
+  const html = `<form id="editForm" novalidate>
+    ${field('fName', 'Nom', it.name, 'required autocomplete="off"')}
+    <div class="grid2">${field('fInst', it.type === 'realestate' ? 'Ville / adresse' : it.type === 'crypto' ? 'Plateforme / portefeuille' : 'Établissement', it.institution, 'autocomplete="off"')}
+    <label>Titulaire<input id="fOwner" list="ownersL" value="${esc(it.owner)}"><datalist id="ownersL">${owners.map((o) => `<option value="${esc(o)}">`).join('')}</datalist></label></div>
+    ${specific}${link}
+    ${it.id ? `<label class="row" style="color:var(--ink)"><input type="checkbox" id="fArch" style="width:22px;min-height:22px" ${it.archived ? 'checked' : ''}> Archivé (compte clôturé, bien vendu, crédit soldé)</label>` : ''}
+    <label>Notes<textarea id="fNotes">${esc(it.notes || '')}</textarea></label>
+    <p id="fMsg" class="msg"></p>
+    <div class="actions"><button class="btn primary" type="submit">Enregistrer</button>${it.id ? '<button class="btn danger" type="button" id="fDel">Supprimer</button>' : ''}</div>
+  </form>`;
+  openSheet(it.id ? 'Modifier' : TYPES[it.type].one, html, (b) => {
+    const hList = b.querySelector('#hList');
+    const renderH = () => {
+      if (!hList) return;
+      hList.innerHTML = it.holdings.map((h, i) => holdingEditor(h, i, it.type === 'crypto')).join('') || '<p class="help">Aucune ligne.</p>';
+    };
+    renderH();
+    const readH = () => { if (!hList) return; hList.querySelectorAll('[data-h]').forEach((el) => { const h = it.holdings[+el.dataset.i]; h[el.dataset.h] = el.value.trim(); }); };
+    b.querySelector('#hAdd')?.addEventListener('click', () => { readH(); it.holdings.push({ id: newId(), kind: it.type === 'crypto' ? 'crypto' : 'isin', code: '', label: '', qty: '', pru: '' }); renderH(); hList.lastElementChild?.querySelector('input')?.focus(); });
+    hList?.addEventListener('click', (e) => {
+      const del = e.target.closest('[data-hdel]');
+      if (del) { readH(); it.holdings.splice(+del.dataset.hdel, 1); renderH(); return; }
+      const pick = e.target.closest('[data-pick]');
+      if (pick) { readH(); const h = it.holdings[+pick.dataset.i]; h.code = pick.dataset.pick; h.label = h.label || pick.dataset.name; renderH(); }
+    });
+    hList?.addEventListener('input', (e) => {
+      const el = e.target; if (el.dataset.h !== 'search') return;
+      clearTimeout(el._t); el._t = setTimeout(() => cgSearch(el.value, hList.querySelector(`#res${el.dataset.i}`), el.dataset.i), 350);
+    });
+    const del = b.querySelector('#fDel');
+    if (del) del.onclick = async () => {
+      if (!del.classList.contains('armed')) { del.classList.add('armed'); del.textContent = 'Confirmer la suppression'; return; }
+      await store.deleteItem(it.id); closeSheet(); toast('Supprimé');
+    };
+    b.querySelector('#editForm').onsubmit = async (e) => {
+      e.preventDefault(); readH();
+      const g = (id) => b.querySelector('#' + id)?.value.trim();
+      const out = { ...it, name: g('fName'), institution: g('fInst'), owner: g('fOwner') || 'Commun', notes: g('fNotes') };
+      out.archived = !!b.querySelector('#fArch')?.checked;
+      if (!out.name) { b.querySelector('#fMsg').textContent = 'Indiquez un nom.'; return; }
+      const set = (k, id, isNum = true) => { const el = b.querySelector('#' + id); if (!el) return; const v = el.value.trim(); out[k] = v === '' ? null : isNum ? num(v) : v; };
+      set('value', 'fValue'); set('valueDate', 'fValueDate', false); set('invested', 'fInvested'); set('purchaseDate', 'fPurchase', false); set('cash', 'fCash');
+      set('outstanding', 'fOut'); set('outstandingDate', 'fOutDate', false); set('rate', 'fRate'); set('monthly', 'fMonthly'); set('endDate', 'fEnd', false);
+      set('linkedId', 'fLink', false);
+      out.holdings = (it.holdings || []).filter((h) => h.code || h.label).map((h) => ({ id: h.id || newId(), kind: h.kind, code: (h.code || '').trim(), label: h.label || '', ticker: h.ticker || '', qty: num(h.qty), pru: num(h.pru), manualPrice: num(h.manualPrice), manualPriceDate: num(h.manualPrice) !== null ? (h.manualPriceDate || localISO()) : null }));
+      if (!TYPES[out.type].lines) delete out.holdings;
+      const bad = (out.holdings || []).find((h) => h.kind === 'isin' && h.code && !/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(h.code.toUpperCase()) && !h.ticker);
+      if (bad) { b.querySelector('#fMsg').textContent = `ISIN « ${bad.code} » non reconnu. Vérifiez-le ou renseignez un ticker.`; return; }
+      if (out.holdings) out.holdings.forEach((h) => { if (h.kind === 'isin') h.code = h.code.toUpperCase(); });
+      if (!out.createdAt) out.createdAt = new Date().toISOString();
+      const id = await store.saveItem(out);
+      toast('Enregistré'); if (out.type === 'crypto') setTimeout(() => refreshCrypto(true), 500);
+      openDetail(id);
+    };
+  }, back);
+}
+
+function holdingEditor(h, i, crypto) {
+  const inp = (k, label, attrs = '') => `<label>${esc(label)}<input data-h="${k}" data-i="${i}" value="${esc(h[k] ?? '')}" ${attrs}></label>`;
+  if (crypto) return `<div class="h-edit">
+    <div class="grid2">${inp('label', 'Nom (ex. Bitcoin)', 'autocomplete="off"')}${inp('code', 'Identifiant CoinGecko', 'autocomplete="off" autocapitalize="none" placeholder="bitcoin"')}</div>
+    <label>Rechercher une crypto<input data-h="search" data-i="${i}" placeholder="btc, ethereum…" autocomplete="off"></label>
+    <div class="search-res" id="res${i}"></div>
+    <div class="grid3">${inp('qty', 'Quantité', 'inputmode="decimal"')}${inp('pru', 'Prix moyen d’achat (€)', 'inputmode="decimal"')}${inp('manualPrice', 'Cours manuel (€)', 'inputmode="decimal"')}</div>
+    <button type="button" class="link" data-hdel="${i}">Retirer cette ligne</button></div>`;
+  return `<div class="h-edit">
+    <div class="grid2">${inp('code', 'ISIN', 'autocomplete="off" autocapitalize="characters" placeholder="FR0010315770"')}${inp('label', 'Libellé', 'autocomplete="off"')}</div>
+    <div class="grid3">${inp('qty', 'Parts', 'inputmode="decimal"')}${inp('pru', 'PRU (€)', 'inputmode="decimal"')}${inp('manualPrice', 'Cours manuel (€)', 'inputmode="decimal"')}</div>
+    ${inp('ticker', 'Ticker Yahoo (facultatif, si l’ISIN n’est pas trouvé)', 'autocomplete="off" autocapitalize="characters" placeholder="CW8.PA"')}
+    <button type="button" class="link" data-hdel="${i}">Retirer cette ligne</button></div>`;
+}
+
+async function cgSearch(q, box, i) {
+  if (!box) return;
+  if (q.trim().length < 2) { box.innerHTML = ''; return; }
+  try {
+    const r = await fetch('https://api.coingecko.com/api/v3/search?query=' + encodeURIComponent(q.trim()));
+    const j = await r.json();
+    box.innerHTML = (j.coins || []).slice(0, 6).map((c) => `<button type="button" data-pick="${esc(c.id)}" data-name="${esc(c.name)}" data-i="${i}">${esc(c.name)} <span class="muted">${esc(c.symbol)} · ${esc(c.id)}</span></button>`).join('') || '<p class="help">Aucun résultat.</p>';
+  } catch { box.innerHTML = '<p class="help">Recherche indisponible, saisissez l’identifiant à la main.</p>'; }
+}
+
+/* ---------- Réglages ---------- */
+$('#settingsBtn').addEventListener('click', openSettings);
+function openSettings() {
+  const errs = (meta.errors || []);
+  const html = `<dl class="kv">
+      <dt>Compte</dt><dd>${esc(store.currentEmail())}</dd>
+      <dt>Dernière mise à jour des cours</dt><dd>${meta.lastRun ? esc(frDateTime(meta.lastRun)) : 'jamais'}</dd>
+      <dt>Points d’historique</dt><dd>${snaps.length}</dd></dl>
+    ${errs.length ? `<p class="help">Cours introuvables pour ${esc(errs.join(', '))}. Ajoutez un ticker Yahoo ou un cours manuel sur ces lignes.</p>` : ''}
+    <div class="section-t">Face ID</div>
+    <p class="help">${lockOn() ? 'Face ID est demandé à chaque ouverture et après une minute en arrière-plan.' : 'Demander Face ID à chaque ouverture de l’app sur cet iPhone.'}</p>
+    <button class="btn" id="sFace">${lockOn() ? 'Désactiver Face ID' : 'Activer Face ID'}</button>
+    <div class="section-t">Données</div>
+    <div class="actions" style="margin-top:4px"><button class="btn" id="sExport">Copier une sauvegarde</button><button class="btn" id="sImportBtn">Importer</button></div>
+    <div id="importBox" hidden><label>Coller le contenu JSON<textarea id="sImport" rows="6"></textarea></label><button class="btn primary" id="sImportGo">Importer ces données</button></div>
+    <p class="help">L’import ajoute ou remplace les éléments ayant le même identifiant, il ne supprime rien.</p>
+    <div class="section-t">Archivés</div>
+    <div id="archived"></div>
+    ${store.mode !== 'local' ? '<div class="actions"><button class="btn" id="sOut">Se déconnecter</button></div>' : '<p class="help">Mode démo. Les données restent sur cet appareil tant que Firebase n’est pas configuré.</p>'}`;
+  openSheet('Réglages', html, (b) => {
+    b.querySelector('#sFace').onclick = async () => {
+      if (lockOn()) { localStorage.removeItem(LOCK_KEY); toast('Face ID désactivé'); return openSettings(); }
+      if (!window.PublicKeyCredential) return toast('Face ID n’est pas disponible dans ce navigateur');
+      try { await enableFaceId(); toast('Face ID activé'); openSettings(); } catch { toast('Activation annulée'); }
+    };
+    b.querySelector('#sExport').onclick = async () => {
+      const data = JSON.stringify({ exportedAt: new Date().toISOString(), items, snapshots: snaps }, null, 1);
+      try { await navigator.clipboard.writeText(data); toast('Sauvegarde copiée'); } catch { b.querySelector('#importBox').hidden = false; b.querySelector('#sImport').value = data; toast('Copiez le texte affiché'); }
+    };
+    b.querySelector('#sImportBtn').onclick = () => { b.querySelector('#importBox').hidden = false; };
+    b.querySelector('#sImportGo').onclick = async () => {
+      try { const d = JSON.parse(b.querySelector('#sImport').value); await store.importAll(d); toast(`${(d.items || []).length} éléments importés`); closeSheet(); }
+      catch { toast('Contenu invalide'); }
+    };
+    const arch = items.filter((i) => i.archived);
+    b.querySelector('#archived').innerHTML = arch.length ? arch.map((a) => `<button class="item" data-open="${esc(a.id)}"><span class="item-name">${esc(a.name)}</span></button>`).join('') : '<p class="help">Aucun.</p>';
+    b.querySelector('#sOut')?.addEventListener('click', async () => { await store.signOut(); closeSheet(); });
+  });
+}
+
+start();
+}

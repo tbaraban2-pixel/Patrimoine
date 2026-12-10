@@ -1,0 +1,21 @@
+name: Cours et historique
+on:
+  schedule:
+    - cron: '0 6 * * *'    # 7 h / 8 h à Paris
+    - cron: '45 16 * * 1-5' # après la clôture européenne
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/update-prices.mjs
+        env:
+          ROBOT_EMAIL: ${{ secrets.ROBOT_EMAIL }}
+          ROBOT_PASSWORD: ${{ secrets.ROBOT_PASSWORD }}

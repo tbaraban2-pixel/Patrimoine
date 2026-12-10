@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Patrimoine</title>
+<meta name="description" content="Suivi du patrimoine familial, comptes, placements, crypto, immobilier et dettes.">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#120d0b" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Patrimoine">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Sofia+Sans+Condensed:wght@700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="boot" class="boot">Chargement…</div>
+
+<!-- Connexion -->
+<section id="login" class="screen" hidden>
+  <div class="login-box">
+    <h1 class="brand">Patrimoine</h1>
+    <p class="muted">Connectez-vous avec le compte autorisé.</p>
+    <form id="loginForm" novalidate>
+      <label>E-mail<input id="lEmail" type="email" autocomplete="username" required></label>
+      <label>Mot de passe<input id="lPass" type="password" autocomplete="current-password" required minlength="6"></label>
+      <button class="btn primary" type="submit">Se connecter</button>
+      <button class="btn ghost" type="button" id="lSignup">Créer mon compte (première fois)</button>
+      <button class="link" type="button" id="lReset">Mot de passe oublié</button>
+      <p id="lMsg" class="msg" role="status"></p>
+    </form>
+  </div>
+</section>
+
+<!-- Verrou Face ID -->
+<section id="lock" class="screen lock" hidden>
+  <div class="login-box">
+    <h1 class="brand">Patrimoine</h1>
+    <button class="btn primary" id="unlockBtn">Déverrouiller avec Face ID</button>
+    <p id="lockMsg" class="msg" role="status"></p>
+  </div>
+</section>
+
+<!-- Application -->
+<main id="app" hidden>
+  <header class="top">
+    <span class="brand small">Patrimoine</span>
+    <span id="syncInfo" class="muted tiny"></span>
+    <button class="icon-btn" id="settingsBtn" aria-label="Réglages">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+    </button>
+  </header>
+
+  <section class="hero">
+    <div class="hero-label">Patrimoine net</div>
+    <div id="netValue" class="hero-value">–</div>
+    <div id="heroChanges" class="changes"></div>
+    <div id="heroSplit" class="muted tiny split"></div>
+  </section>
+
+  <section class="card chart-card">
+    <div class="row between">
+      <h2>Évolution</h2>
+      <div class="seg" id="periodSeg" role="tablist">
+        <button data-p="1M">1M</button><button data-p="6M">6M</button><button data-p="1A" class="on">1A</button><button data-p="ALL">Tout</button>
+      </div>
+    </div>
+    <div class="fig" id="chartFig"><svg id="chart" role="img" aria-label="Évolution du patrimoine net"></svg><div id="chartTip" class="tip" hidden></div></div>
+    <p id="chartNote" class="muted tiny"></p>
+  </section>
+
+  <section class="card">
+    <h2>Répartition</h2>
+    <div id="allocBar" class="alloc-bar"></div>
+    <div id="allocList" class="alloc-list"></div>
+  </section>
+
+  <div id="groups"></div>
+  <div id="empty" class="card empty" hidden>
+    <h2>Aucun élément pour l'instant</h2>
+    <p class="muted">Ajoutez un premier compte, placement, bien ou crédit.</p>
+  </div>
+  <div class="bottom-space"></div>
+  <button class="fab" id="addBtn">+ Ajouter</button>
+</main>
+
+<!-- Panneau générique -->
+<div id="sheetWrap" class="sheet-wrap" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-head">
+      <button class="link" id="sheetBack" style="visibility:hidden">Retour</button>
+      <h2 id="sheetTitle"></h2>
+      <button class="link" id="sheetClose">Fermer</button>
+    </div>
+    <div id="sheetBody" class="sheet-body"></div>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
