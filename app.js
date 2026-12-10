@@ -253,6 +253,14 @@ function drawChart() {
   };
   svg.onpointerleave = () => { $('#chartTip').hidden = true; svg.querySelector('#cx')?.setAttribute('opacity', '0'); };
 }
+function setChartOpen(open) {
+  $('#chartBody').hidden = !open; $('#chartToggle').setAttribute('aria-expanded', String(open));
+  $('#chartToggle .fold-hint').textContent = open ? 'Masquer' : 'Afficher';
+  try { localStorage.setItem('patrimoine-chart-open', open ? '1' : '0'); } catch {}
+  if (open) requestAnimationFrame(drawChart);
+}
+$('#chartToggle').addEventListener('click', () => setChartOpen($('#chartBody').hidden));
+setChartOpen(localStorage.getItem('patrimoine-chart-open') === '1');
 const chartRO = new ResizeObserver(() => drawChart()); chartRO.observe($('#chartFig'));
 $('#periodSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-p]'); if (!b) return;

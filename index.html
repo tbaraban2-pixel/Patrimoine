@@ -66,14 +66,16 @@
   </section>
 
   <section class="card chart-card">
-    <div class="row between">
-      <h2>Évolution</h2>
-      <div class="seg" id="periodSeg" role="tablist">
-        <button data-p="1M">1M</button><button data-p="6M">6M</button><button data-p="1A" class="on">1A</button><button data-p="ALL">Tout</button>
+    <button class="fold" id="chartToggle" aria-expanded="false" aria-controls="chartBody"><h2>Évolution</h2><span class="fold-hint">Afficher</span></button>
+    <div id="chartBody" hidden>
+      <div class="row end">
+        <div class="seg" id="periodSeg" role="tablist">
+          <button data-p="1M">1M</button><button data-p="6M">6M</button><button data-p="1A" class="on">1A</button><button data-p="ALL">Tout</button>
+        </div>
       </div>
+      <div class="fig" id="chartFig"><svg id="chart" role="img" aria-label="Évolution du patrimoine net"></svg><div id="chartTip" class="tip" hidden></div></div>
+      <p id="chartNote" class="muted tiny"></p>
     </div>
-    <div class="fig" id="chartFig"><svg id="chart" role="img" aria-label="Évolution du patrimoine net"></svg><div id="chartTip" class="tip" hidden></div></div>
-    <p id="chartNote" class="muted tiny"></p>
   </section>
 
   <section class="card">
