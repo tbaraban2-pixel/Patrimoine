@@ -151,14 +151,28 @@ const now = new Date().toISOString();
 
 /* ---- Kraken : quantités lues avec une clé « lecture seule » (secrets KRAKEN_KEY / KRAKEN_SECRET) ---- */
 const KRAKEN_ALIAS = { XXBT: 'BTC', XBT: 'BTC', XETH: 'ETH', ETH2: 'ETH', XXRP: 'XRP', XXDG: 'DOGE', XDG: 'DOGE', XLTC: 'LTC', XXLM: 'XLM', XETC: 'ETC', XXMR: 'XMR', XZEC: 'ZEC', XREP: 'REP', XMLN: 'MLN', ZEUR: 'EUR', ZUSD: 'USD', ZGBP: 'GBP', ZCHF: 'CHF' };
-async function krakenBalance() {
-  const path = '/0/private/Balance', nonce = String(Date.now() * 1000), body = 'nonce=' + nonce;
+async function krakenPrivate(path, params = {}) {
+  const nonce = String(Date.now() * 1000), body = new URLSearchParams({ nonce, ...params }).toString();
   const sig = createHmac('sha512', Buffer.from(process.env.KRAKEN_SECRET, 'base64'))
     .update(Buffer.concat([Buffer.from(path), createHash('sha256').update(nonce + body).digest()])).digest('base64');
   const r = await fetch('https://api.kraken.com' + path, { method: 'POST', headers: { 'API-Key': process.env.KRAKEN_KEY, 'API-Sign': sig, 'Content-Type': 'application/x-www-form-urlencoded' }, body });
   const j = await r.json();
   if (j.error?.length) throw new Error(j.error.join(', '));
   return j.result || {};
+}
+const krakenBalance = () => krakenPrivate('/0/private/Balance');
+const normSym = (raw) => { const a = String(raw).split('.')[0]; return KRAKEN_ALIAS[a] || a; };
+// Achats depuis le dernier passage : met à jour le prix moyen d'achat par crypto (en euros, frais compris).
+async function krakenTradesSince(start) {
+  const trades = []; let ofs = 0;
+  for (let i = 0; i < 20; i++) {
+    const res = await krakenPrivate('/0/private/TradesHistory', { start: String(start), ofs: String(ofs) });
+    const list = Object.values(res.trades || {});
+    trades.push(...list); ofs += list.length;
+    if (!list.length || ofs >= (res.count || 0)) break;
+    await sleep(1200);
+  }
+  return trades.sort((a, b) => a.time - b.time);
 }
 async function cgIdFor(sym, known) {
   if (known.has(sym)) return known.get(sym);
@@ -186,17 +200,49 @@ if (process.env.KRAKEN_KEY && process.env.KRAKEN_SECRET && krakenItem) {
       const key = sym + (staked ? ' (staké)' : '');
       agg.set(key, { sym, staked, qty: (agg.get(key)?.qty || 0) + q });
     }
+    // Prix moyen par crypto (toutes lignes, staké compris)
+    const pruBySym = { ...(krakenItem.pruBySym || {}) };
+    // Première fois, ou modification à la main dans l'app : on repart des prix saisis sur les lignes.
+    if (!krakenItem.pruBySym || krakenItem.updatedBy !== 'Kraken (automatique)') {
+      const seen = new Set();
+      for (const h of krakenItem.holdings || []) { const sym = String(h.label || '').split(' ')[0].toUpperCase(); if (h.pru != null && !seen.has(sym)) { pruBySym[sym] = h.pru; seen.add(sym); } }
+    }
+    let tradesSince = Number(krakenItem.tradesSince) || Math.floor(Date.now() / 1000);
+    try {
+      const trades = await krakenTradesSince(tradesSince);
+      if (trades.length) {
+        const pairs = (await (await fetch('https://api.kraken.com/0/public/AssetPairs')).json()).result || {};
+        const pairInfo = (name) => pairs[name] || Object.values(pairs).find((x) => x.altname === name);
+        const usd = await fx('USD');
+        const toEur = { EUR: 1, USD: usd, USDC: usd, USDT: usd };
+        const parsed = trades.map((t) => { const pi = pairInfo(t.pair); return pi ? { ...t, sym: normSym(pi.base), quote: normSym(pi.quote) } : null; }).filter(Boolean);
+        const qtyNow = (sym) => [...agg.values()].filter((a) => a.sym === sym).reduce((x, a) => x + a.qty, 0);
+        const q = {};
+        for (const t of parsed) if (q[t.sym] == null) q[t.sym] = qtyNow(t.sym) - parsed.filter((u) => u.sym === t.sym).reduce((x, u) => x + (u.type === 'buy' ? 1 : -1) * Number(u.vol), 0);
+        for (const t of parsed) {
+          const vol = Number(t.vol), rate = toEur[t.quote];
+          if (t.type === 'buy') {
+            if (rate == null) { console.log('Achat ignoré (devise', t.quote + ')', t.pair); q[t.sym] += vol; continue; }
+            const cost = (Number(t.cost) + Number(t.fee)) * rate, before = Math.max(0, q[t.sym]);
+            pruBySym[t.sym] = pruBySym[t.sym] != null && before > 0 ? (pruBySym[t.sym] * before + cost) / (before + vol) : cost / vol;
+            q[t.sym] = before + vol;
+            console.log('Achat', t.sym, vol, 'prix moyen', pruBySym[t.sym].toFixed(6));
+          } else q[t.sym] -= vol;
+          tradesSince = Math.max(tradesSince, Math.floor(t.time) + 1);
+        }
+      }
+    } catch (e) { console.log('Historique Kraken indisponible :', e.message); }
     const holdings = [];
     for (const [label, a] of agg) {
       const code = await cgIdFor(a.sym, known);
       const p = code ? oldPrices['cg_' + code]?.price : null;
       if (p != null && a.qty * p < 1) continue; // poussière de moins d'1 €
       const prev = (krakenItem.holdings || []).find((h) => h.label === label);
-      holdings.push({ id: prev?.id || 'k_' + label.replace(/\W+/g, '_'), kind: 'crypto', code, label, qty: Math.round(a.qty * 1e8) / 1e8, pru: prev?.pru ?? null, ...(code ? {} : { manualPrice: prev?.manualPrice ?? null }) });
+      holdings.push({ id: prev?.id || 'k_' + label.replace(/\W+/g, '_'), kind: 'crypto', code, label, qty: Math.round(a.qty * 1e8) / 1e8, pru: pruBySym[a.sym] ?? prev?.pru ?? null, ...(code ? {} : { manualPrice: prev?.manualPrice ?? null }) });
     }
     const { _id, ...rest } = krakenItem;
     Object.assign(krakenItem, { holdings, cash: Math.round(cash * 100) / 100 });
-    await put('items', _id, { ...rest, id: rest.id || _id, holdings, cash: krakenItem.cash, syncedAt: now, updatedAt: now, updatedBy: 'Kraken (automatique)' });
+    await put('items', _id, { ...rest, id: rest.id || _id, holdings, cash: krakenItem.cash, pruBySym, tradesSince, syncedAt: now, updatedAt: now, updatedBy: 'Kraken (automatique)' });
     console.log('Kraken :', holdings.length, 'lignes, euros', krakenItem.cash);
   } catch (e) {
     errors.push('kraken'); console.log('Échec Kraken', e.message);
