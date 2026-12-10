@@ -214,8 +214,9 @@ function renderExtras(t, list) {
   const parts = [
     { k: 'dispo', l: 'Disponible rapidement', d: 'Comptes, livrets, crypto, compte-titres', v: sum(['bank', 'savings', 'crypto', 'cto']), c: 'var(--commun)', type: 'bank' },
     { k: 'long', l: 'Placé à long terme', d: 'PEA et assurances vie (retrait possible, fiscalité à surveiller)', v: sum(['pea', 'av']), c: 'var(--acc)', type: 'pea' },
-    { k: 'immo', l: 'Immobilier', d: 'Biens et nues-propriétés, vente nécessaire', v: sum(['realestate', 'other']), c: 'var(--tom)', type: 'realestate' },
+    { k: 'immo', l: 'Immobilier détenu', d: 'Biens à vous, vente nécessaire', v: sum(['realestate', 'other']) - (includeBare ? t.bareVal || 0 : 0), c: 'var(--tom)', type: 'realestate' },
   ];
+  if (includeBare && t.bareVal) parts.push({ k: 'bare', l: 'Nue-propriété', d: 'Héritage à venir, pas encore disponible', v: t.bareVal, c: '#9bb4ee', type: 'realestate' });
   const tot = parts.reduce((s, p) => s + p.v, 0) || 1;
   $('#liqBar').innerHTML = parts.map((p) => `<span style="width:${(p.v / tot) * 100}%;background:${p.c}"></span>`).join('');
   $('#liqList').innerHTML = parts.map((p) => `<div class="liq-row"><span class="dot" style="background:${p.c}"></span><div><div>${p.l}</div><div class="help">${p.d}</div></div><span class="num">${M(money(p.v), p.type)}</span><span class="pct num">${Math.round((p.v / tot) * 100)} %</span></div>`).join('');
@@ -238,17 +239,26 @@ function logoFor(it) {
 }
 const coinLogo = (h) => { const img = h.kind === 'crypto' && h.code ? prices['cg_' + h.code.toLowerCase()]?.image : null; return img ? `<img class="coin" src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''; };
 
+const isBare = (it) => it.type === 'realestate' && (it.bare === true || /nue[- ]propri/i.test(it.name || ''));
+let includeBare = localStorage.getItem('patrimoine-include-bare') === '1';
 function render() {
   if ($('#app').hidden) return;
   const tAll = computeTotals(items, prices, new Date(), groupInv());
-  const t = ownerFilter === 'all' ? tAll : computeTotals(items.filter(inFilter), prices, new Date(), groupInv());
+  const viewItems = items.filter((it) => (ownerFilter === 'all' || inFilter(it)) && (includeBare || !isBare(it)));
+  const t = viewItems.length === items.length ? tAll : computeTotals(viewItems, prices, new Date(), groupInv());
+  const bareVal = items.filter((it) => !it.archived && isBare(it) && (ownerFilter === 'all' || inFilter(it))).reduce((s, it) => s + itemValue(it, prices), 0);
+  t.bareVal = bareVal;
   $('#heroLabel').textContent = ownerFilter === 'all' ? 'Patrimoine net' : 'Patrimoine net · ' + FILTER_NAMES[ownerFilter];
   const hide = (s, on) => (on ? '•••••• €' : s);
-  const immo = Math.max(0, t.byType.realestate || 0);
+  const immo = Math.max(0, (t.byType.realestate || 0) - (includeBare ? bareVal : 0));
   const fin = Object.entries(t.byType).reduce((s, [k, v]) => (k !== 'realestate' && v > 0 ? s + v : s), 0);
   $('#netValue').textContent = hide(money(t.net), mask.net);
   $('#finValue').textContent = hide(money(fin), mask.fin || mask.net);
   $('#immoValue').textContent = hide(money(immo), mask.immo || mask.net);
+  $('#bareLine').innerHTML = bareVal ? `${mask.immo || mask.net ? '••••' : '+ ' + money(bareVal)} en nue-propriété` : '';
+  $('#bareToggle').hidden = !bareVal;
+  $('#bareToggle').textContent = includeBare ? 'Nues-propriétés comptées dans le total' : 'Nues-propriétés non comptées dans le total';
+  $('#bareToggle').setAttribute('aria-pressed', String(includeBare));
   const gainC = t.investedBase ? { d: t.gain, p: t.gain / t.investedBase } : null;
   $('#heroChanges').innerHTML = anyMasked() ? '<p class="muted" style="grid-column:1/-1;margin:0">Montants masqués.</p>' : chgBox('Plus-value depuis l’achat', gainC, true) + chgBox('Sur 1 mois', ownerFilter === 'all' ? changeOver(1, t.net) : null) + chgBox('Sur 1 an', ownerFilter === 'all' ? changeOver(12, t.net) : null);
   $('#heroSplit').textContent = t.debts && !anyMasked() ? `Actifs ${money(t.gross)} · Dettes ${money(t.debts)}` : '';
@@ -283,6 +293,7 @@ function renderAlloc(t) {
 }
 
 const FILTER_NAMES = { all: 'Tous', tom: 'Tom', armelle: 'Armelle', commun: 'Commun' };
+document.addEventListener('click', (e) => { if (e.target.closest('#bareToggle')) { includeBare = !includeBare; try { localStorage.setItem('patrimoine-include-bare', includeBare ? '1' : '0'); } catch {} render(); } });
 var ownerFilter = localStorage.getItem('patrimoine-owner-filter') || 'all';
 const inFilter = (it) => ownerFilter === 'all' || ownerCls(it) === 'o-' + ownerFilter;
 function paintFilter() { for (const b of document.querySelectorAll('[data-owner]')) { const on = b.dataset.owner === ownerFilter; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } }
@@ -317,13 +328,13 @@ function renderGroups(t) {
     const yearly = k === 'savings' ? g.reduce((s, it) => s + interest(it), 0) : 0;
     const iline = yearly && !isM(k) ? `<div class="item-sub" style="padding:0 6px 8px">Intérêts estimés ${money(yearly)} par an (${money(yearly / 12)} par mois)</div>` : '';
     const gline = iline + (gi != null && !isM(k) ? `<div class="item-sub" style="padding:0 6px 8px">Investi ${money(gi)} au total · <span class="${cls(t.byType[k] - gi)}">${signed(t.byType[k] - gi)} (${pctF.format((t.byType[k] - gi) / gi)})</span> depuis l’achat</div>` : '');
-    return `<section class="group"><div class="group-head"><h3>${esc(TYPES[k].label)}</h3><span class="num ${k === 'loan' ? 'down' : ''}">${M(money(t.byType[k]), k)}</span></div>${gline}<div class="items">${k === 'crypto' && g.length > 1 ? `<button class="item item-all" data-allcrypto><span class="item-name">Toutes mes cryptos</span><span class="item-val num">${M(money(t.byType[k]), k)}</span><span class="item-sub">${g.map((x) => esc(x.name)).join(' + ')}</span><span class="item-chg num"></span></button>` : ''}${g.map((it) => {
-      const v = t.byItem[it.id], inv = groupInv()[it.type] != null ? null : itemInvested(it);
+    return `<section class="group"><div class="group-head"><h3>${esc(TYPES[k].label)}</h3><span class="num ${k === 'loan' ? 'down' : ''}">${M(money(t.byType[k]), k)}</span></div>${gline}<div class="items">${k === 'crypto' && g.length > 1 ? `<button class="item item-all" data-allcrypto><span class="item-name">Toutes mes cryptos</span><span class="item-val num">${M(money(t.byType[k]), k)}</span><span class="item-sub">${g.map((x) => esc(x.name)).join(' + ')}</span><span class="item-chg num"></span></button>` : ''}${(k === 'realestate' ? [g.filter((x) => !isBare(x)), g.filter(isBare)] : [g]).map((sub, si) => (k === 'realestate' && sub.length ? `<div class="sub-head">${si === 0 ? 'Détenu' : `Nue-propriété, héritage à venir${includeBare ? '' : ' (non compté)'}`}</div>` : '') + sub.map((it) => {
+      const v = t.byItem[it.id] ?? itemValue(it, prices), inv = groupInv()[it.type] != null ? null : itemInvested(it);
       let chg = '';
       if (inv !== null) { const d = v - inv; chg = `<span class="${cls(d)}">${signed(d)}${inv ? ' · ' + pctF.format(d / inv) : ''}</span>`; }
       else { const c = changeOver(1, v, it.id); if (c && Math.abs(c.d) >= 1) chg = `<span class="${it.type === 'loan' ? (c.d > 0 ? 'up' : 'down') : cls(c.d)}">${signed(c.d)} sur 1 mois</span>`; }
       return `<button class="item has-logo ${ownerCls(it)}" data-open="${esc(it.id)}">${logoFor(it)}<span class="item-name">${esc(it.name)}</span><span class="item-val num">${M(money(v), it.type)}</span><span class="item-sub">${itemSub(it)}</span><span class="item-chg num">${isM(it.type) ? '' : chg}</span></button>`;
-    }).join('')}</div></section>`;
+    }).join('')).join('')}</div></section>`;
   }).join('');
 }
 
