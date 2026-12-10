@@ -259,10 +259,15 @@ function openSheet(title, html, onMount, back) {
   if (!back) sheetStack = [];
   $('#sheetTitle').textContent = title; $('#sheetBody').innerHTML = html; $('#sheetWrap').hidden = false;
   $('#sheetBack').style.visibility = back ? 'visible' : 'hidden'; $('#sheetBack').onclick = back || null;
+  $('#sheetBody').insertAdjacentHTML('beforeend', '<div class="actions"><button class="btn ghost" type="button" data-close>Fermer</button></div>');
   $('#sheetBody').scrollTop = 0; onMount && onMount($('#sheetBody'));
 }
 function closeSheet() { $('#sheetWrap').hidden = true; $('#sheetBody').innerHTML = ''; }
 $('#sheetClose').addEventListener('click', closeSheet);
+$('#sheetBody').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
+let swipeY = null;
+$('.sheet-head').addEventListener('touchstart', (e) => { swipeY = e.touches[0].clientY; }, { passive: true });
+$('.sheet-head').addEventListener('touchend', (e) => { if (swipeY !== null && e.changedTouches[0].clientY - swipeY > 60) closeSheet(); swipeY = null; });
 $('#sheetWrap').addEventListener('click', (e) => { if (e.target === $('#sheetWrap')) closeSheet(); });
 
 document.addEventListener('click', (e) => {
