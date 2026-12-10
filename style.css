@@ -195,3 +195,5 @@ main { max-width: 720px; margin: 0 auto; padding: calc(8px + var(--safe-t)) 14px
 .st-l { font-size: 11px; color: var(--muted); line-height: 1.2; }
 .st-v { font-size: 13.5px; font-weight: 600; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; margin-top: 2px; }
 .line2 .item-sub { margin-top: 4px; }
+.item-all { background: var(--acc-soft); }
+.item-all .item-name { font-weight: 800; }

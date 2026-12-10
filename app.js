@@ -237,7 +237,7 @@ function renderGroups(t) {
     if (!g.length) return '';
     const gi = groupInv()[k];
     const gline = gi != null && !isM(k) ? `<div class="item-sub" style="padding:0 6px 8px">Investi ${money(gi)} au total · <span class="${cls(t.byType[k] - gi)}">${signed(t.byType[k] - gi)} (${pctF.format((t.byType[k] - gi) / gi)})</span> depuis l’achat</div>` : '';
-    return `<section class="group"><div class="group-head"><h3>${esc(TYPES[k].label)}</h3><span class="num ${k === 'loan' ? 'down' : ''}">${M(money(t.byType[k]), k)}</span></div>${gline}<div class="items">${g.map((it) => {
+    return `<section class="group"><div class="group-head"><h3>${esc(TYPES[k].label)}</h3><span class="num ${k === 'loan' ? 'down' : ''}">${M(money(t.byType[k]), k)}</span></div>${gline}<div class="items">${k === 'crypto' && g.length > 1 ? `<button class="item item-all" data-allcrypto><span class="item-name">Toutes mes cryptos</span><span class="item-val num">${M(money(t.byType[k]), k)}</span><span class="item-sub">${g.map((x) => esc(x.name)).join(' + ')}</span><span class="item-chg num"></span></button>` : ''}${g.map((it) => {
       const v = t.byItem[it.id], inv = groupInv()[it.type] != null ? null : itemInvested(it);
       let chg = '';
       if (inv !== null) { const d = v - inv; chg = `<span class="${cls(d)}">${signed(d)}${inv ? ' · ' + pctF.format(d / inv) : ''}</span>`; }
@@ -332,6 +332,7 @@ $('.sheet-head').addEventListener('touchend', (e) => { if (swipeY !== null && e.
 $('#sheetWrap').addEventListener('click', (e) => { if (e.target === $('#sheetWrap')) closeSheet(); });
 
 document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-allcrypto]')) return openAllCrypto();
   const o = e.target.closest('[data-open]'); if (o) return openDetail(o.dataset.open);
   const n = e.target.closest('[data-new]'); if (n) return openEdit({ type: n.dataset.new });
 });
@@ -372,6 +373,54 @@ function linesHtml(it) {
   const sorted = rows.sort(by);
   const noGain = (lineSort === 'gain' || lineSort === 'pct') && rows.every((r) => r.g === null);
   return (noGain ? '<p class="help">Aucun prix d’achat renseigné sur ces lignes, la plus-value ligne par ligne n’est pas calculable.</p>' : '') + sorted.map((r) => r.html).join('');
+}
+
+/* ---------- Toutes les cryptos réunies ---------- */
+function openAllCrypto() {
+  const wallets = active().filter(inFilter).filter((i) => i.type === 'crypto');
+  const map = new Map();
+  let cash = 0;
+  for (const w of wallets) {
+    cash += num(w.cash) || 0;
+    for (const h of w.holdings || []) {
+      const base = String(h.label || h.code || '').replace(/\s*\(staké\)\s*$/i, '');
+      const key = h.code ? 'c:' + h.code.toLowerCase() : 'l:' + base.toLowerCase();
+      const q = num(h.qty) || 0, pru = num(h.pru);
+      const m = map.get(key) || { id: key, kind: 'crypto', code: h.code || '', label: base, qty: 0, cost: 0, costQty: 0, missing: false, manualPrice: h.manualPrice ?? null, where: new Set() };
+      m.qty += q; m.where.add(w.name);
+      if (pru !== null) { m.cost += pru * q; m.costQty += q; } else if (q > 0) m.missing = true;
+      if (m.manualPrice == null && h.manualPrice != null) m.manualPrice = h.manualPrice;
+      map.set(key, m);
+    }
+  }
+  const holdings = [...map.values()].map((m) => ({ id: m.id, kind: 'crypto', code: m.code, label: m.label, qty: m.qty, manualPrice: m.manualPrice, pru: !m.missing && m.costQty ? m.cost / m.costQty : null }));
+  const fake = { id: 'all-crypto', type: 'crypto', name: 'Toutes mes cryptos', holdings };
+  const value = holdings.reduce((s, h) => s + holdingValue(h, prices), 0) + cash;
+  const known = holdings.filter((h) => h.pru !== null);
+  const costKnown = known.reduce((s, h) => s + h.pru * h.qty, 0), valKnown = known.reduce((s, h) => s + holdingValue(h, prices), 0);
+  const gi = groupInv().crypto;
+  const hide = isM('crypto');
+  const row = (k, val, c = '') => `<dt>${esc(k)}</dt><dd class="num ${c}">${val}</dd>`;
+  let kv = row('Portefeuilles', esc(wallets.map((w) => w.name).join(', ')));
+  kv += row('Nombre de cryptos', String(holdings.filter((h) => h.qty > 0).length));
+  if (cash) kv += row('Euros non investis', hide ? '••••' : money(cash, 2));
+  if (gi != null && ownerFilter === 'all') kv += row('Total investi (versé)', hide ? '••••' : money(gi)) + row('Depuis le début', `${hide ? '' : signed(value - gi) + ' '}(${pctF.format((value - gi) / gi)})`, cls(value - gi));
+  if (costKnown) kv += row('Prix d’achat des lignes', hide ? '••••' : money(costKnown)) + row('Gain ou perte des lignes', `${hide ? '' : signed(valKnown - costKnown) + ' '}(${pctF.format((valKnown - costKnown) / costKnown)})`, cls(valKnown - costKnown));
+  const html = `<div class="muted">Kraken, Ledger et Best Wallet additionnés</div>
+    <div class="big">${M(money(value), 'crypto')}</div>
+    <dl class="kv">${kv}</dl>
+    <div class="row between section-t"><span>Lignes</span></div>
+    <div class="seg sort-seg" id="sortSeg">${SORTS.concat([['d24', 'Sur 24 h']]).map(([k, l]) => `<button type="button" data-sort="${k}" class="${k === lineSort ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="lines" id="linesBox">${linesHtml(fake)}</div>
+    <p class="help">« Gain ou perte des lignes » compare la valeur actuelle au prix moyen d’achat de chaque crypto. « Depuis le début » compare tout ce que vous avez versé à la valeur actuelle, euros non investis compris.</p>`;
+  openSheet('Toutes mes cryptos', html, (b) => {
+    b.querySelector('#sortSeg').addEventListener('click', (e) => {
+      const s = e.target.closest('[data-sort]'); if (!s) return;
+      lineSort = s.dataset.sort; try { localStorage.setItem('patrimoine-line-sort', lineSort); } catch {}
+      for (const x of b.querySelector('#sortSeg').children) x.classList.toggle('on', x === s);
+      b.querySelector('#linesBox').innerHTML = linesHtml(fake);
+    });
+  });
 }
 
 function openDetail(id) {
