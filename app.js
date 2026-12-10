@@ -18,7 +18,7 @@ const frDate = (iso) => { if (!iso) return ''; const d = new Date(iso.length <= 
 const frDateTime = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 const daysAgo = (iso) => (Date.now() - new Date(iso.length <= 10 ? iso + 'T12:00:00' : iso)) / 864e5;
 const shiftISO = (months) => { const d = new Date(); d.setMonth(d.getMonth() - months); return localISO(d); };
-const COLORS = { bank: '#14100e', savings: '#7a6f69', pea: '#ff4a1c', av: '#ff9a3c', cto: '#c43d1b', crypto: '#f2c230', realestate: '#2f6fdb', other: '#9bb0c9', loan: '#c42b1c' };
+const COLORS = { bank: '#5a6b85', savings: '#7a6f69', pea: '#ff4a1c', av: '#ff9a3c', cto: '#c43d1b', crypto: '#f2c230', realestate: '#2f6fdb', other: '#9bb0c9', loan: '#c42b1c' };
 
 let store, items = [], prices = {}, snaps = [], meta = {}, settings = {}, itemsFromServer = false, period = '1A', unsub = null;
 
@@ -198,10 +198,17 @@ function renderAlloc(t) {
   $('#allocBar').closest('.card').hidden = !rows.length;
 }
 
+function ownerName(it) {
+  const o = (it.owner || '').trim().toLowerCase();
+  if (o === 'tom' || o === 'thomas') return 'Tom';
+  if (o === 'armelle') return 'Armelle';
+  return 'Commun';
+}
+function ownerCls(it) { return 'o-' + ownerName(it).toLowerCase(); }
 function itemSub(it) {
-  const bits = [it.institution, it.owner && it.owner !== 'Commun' ? it.owner : ''].filter(Boolean);
+  const bits = [it.institution].filter(Boolean);
   if (!hasLines(it) && it.type !== 'loan' && it.valueDate && daysAgo(it.valueDate) > 45) bits.push(`<span class="stale">valeur du ${esc(frDate(it.valueDate))}</span>`);
-  return bits.map((b) => (b.startsWith('<span') ? b : esc(b))).join(' · ');
+  return `<span class="chip ${ownerCls(it)}">${esc(ownerName(it))}</span>` + bits.map((b) => (b.startsWith('<span') ? b : esc(b))).join(' · ');
 }
 
 function renderGroups(t) {
@@ -220,7 +227,7 @@ function renderGroups(t) {
       let chg = '';
       if (inv !== null) { const d = v - inv; chg = `<span class="${cls(d)}">${signed(d)}${inv ? ' · ' + pctF.format(d / inv) : ''}</span>`; }
       else { const c = changeOver(1, v, it.id); if (c && Math.abs(c.d) >= 1) chg = `<span class="${it.type === 'loan' ? (c.d > 0 ? 'up' : 'down') : cls(c.d)}">${signed(c.d)} sur 1 mois</span>`; }
-      return `<button class="item" data-open="${esc(it.id)}"><span class="item-name">${esc(it.name)}</span><span class="item-val num">${M(money(v), it.type)}</span><span class="item-sub">${itemSub(it)}</span><span class="item-chg num">${isM(it.type) ? '' : chg}</span></button>`;
+      return `<button class="item ${ownerCls(it)}" data-open="${esc(it.id)}"><span class="item-name">${esc(it.name)}</span><span class="item-val num">${M(money(v), it.type)}</span><span class="item-sub">${itemSub(it)}</span><span class="item-chg num">${isM(it.type) ? '' : chg}</span></button>`;
     }).join('')}</div></section>`;
   }).join('');
 }
@@ -275,8 +282,10 @@ function setGainOpen(open) {
 }
 $('#gainToggle').addEventListener('click', () => setGainOpen($('#gainBody').hidden));
 setGainOpen(localStorage.getItem('patrimoine-gain-open') === '1');
+const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
 var mask = (() => { try { return { net: false, fin: false, immo: false, ...JSON.parse(localStorage.getItem('patrimoine-mask') || '{}') }; } catch { return { net: false, fin: false, immo: false }; } })();
-function paintMaskBtns() { for (const b of document.querySelectorAll('[data-mask]')) { const on = !!mask[b.dataset.mask]; b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Afficher' : 'Masquer'; } }
+function paintMaskBtns() { for (const b of document.querySelectorAll('[data-mask]')) { const on = !!mask[b.dataset.mask]; b.setAttribute('aria-pressed', String(on)); b.innerHTML = on ? EYE_OFF : EYE; } }
 document.querySelectorAll('[data-mask]').forEach((b) => b.addEventListener('click', () => {
   mask[b.dataset.mask] = !mask[b.dataset.mask];
   try { localStorage.setItem('patrimoine-mask', JSON.stringify(mask)); } catch {}

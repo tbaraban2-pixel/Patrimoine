@@ -5,8 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Patrimoine</title>
 <meta name="description" content="Suivi du patrimoine familial, comptes, placements, crypto, immobilier et dettes.">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#120d0b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f6f3">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -61,12 +60,12 @@
   <section class="hero">
     <div class="row between hero-top">
       <div class="hero-label">Patrimoine net</div>
-      <button class="eye-btn" data-mask="net" aria-pressed="false">Masquer</button>
+      <button class="eye-btn" data-mask="net" aria-pressed="false" aria-label="Masquer le patrimoine net"></button>
     </div>
     <div id="netValue" class="hero-value">–</div>
     <div class="hero-parts">
-      <div><div class="row between part-top"><div class="hero-label">Financier</div><button class="eye-btn small" data-mask="fin" aria-pressed="false">Masquer</button></div><div id="finValue" class="part-value">–</div></div>
-      <div><div class="row between part-top"><div class="hero-label">Immobilier</div><button class="eye-btn small" data-mask="immo" aria-pressed="false">Masquer</button></div><div id="immoValue" class="part-value">–</div></div>
+      <div class="part"><div class="part-top"><div class="hero-label">Financier</div><button class="eye-btn small" data-mask="fin" aria-pressed="false" aria-label="Masquer le financier"></button></div><div id="finValue" class="part-value">–</div></div>
+      <div class="part"><div class="part-top"><div class="hero-label">Immobilier</div><button class="eye-btn small" data-mask="immo" aria-pressed="false" aria-label="Masquer l’immobilier"></button></div><div id="immoValue" class="part-value">–</div></div>
     </div>
     <div id="heroSplit" class="muted tiny split"></div>
   </section>
@@ -77,6 +76,7 @@
     <div id="allocList" class="alloc-list"></div>
   </section>
 
+  <div class="legend"><span class="chip o-tom">Tom</span><span class="chip o-armelle">Armelle</span><span class="chip o-commun">Commun</span></div>
   <div id="groups"></div>
   <div id="empty" class="card empty" hidden>
     <h2>Aucun élément pour l'instant</h2>
