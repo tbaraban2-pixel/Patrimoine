@@ -178,6 +178,66 @@ function chgBox(label, c, main) {
   return `<div class="chg${main ? ' main' : ''}"><div class="chg-l">${esc(label)}</div><div class="chg-v ${cls(c.d)}">${signed(c.d)}</div><div class="chg-p ${cls(c.d)}">${c.p != null ? pctF.format(c.p) : ''}${c.since ? ` <span class="muted">depuis le ${esc(frDate(c.since))}</span>` : ''}</div></div>`;
 }
 
+/* ---------- Échéances, disponibilité, intérêts, mises à jour ---------- */
+const addYears = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setFullYear(d.getFullYear() + n); return localISO(d); };
+function milestone(it) {
+  const years = it.type === 'pea' ? 5 : it.type === 'av' ? 8 : 0;
+  if (!years) return null;
+  if (!it.purchaseDate) return { missing: true, years };
+  const date = addYears(it.purchaseDate, years), days = Math.round((new Date(date + 'T12:00:00') - new Date()) / 864e5);
+  return { date, days, years, done: days <= 0 };
+}
+function untilText(days) {
+  if (days <= 0) return 'atteint';
+  const m = Math.round(days / 30.44);
+  return m >= 24 ? `dans ${Math.floor(m / 12)} ans${m % 12 ? ' et ' + (m % 12) + ' mois' : ''}` : m >= 1 ? `dans ${m} mois` : `dans ${days} jours`;
+}
+const interest = (it) => (it.type === 'savings' && num(it.rate) ? (num(it.value) || 0) * num(it.rate) / 100 : 0);
+function staleList(list) {
+  return list.filter((it) => !it.archived && !hasLines(it) && it.type !== 'loan').filter((it) => {
+    const limit = it.type === 'realestate' ? 365 : 31;
+    return !it.valueDate || daysAgo(it.valueDate) > limit;
+  });
+}
+function renderExtras(t, list) {
+  // 2. Comptes à mettre à jour
+  const stale = staleList(list);
+  $('#staleCard').hidden = !stale.length;
+  if (stale.length) $('#staleList').innerHTML = stale.map((it) => `<button class="item ${ownerCls(it)}" data-open="${esc(it.id)}"><span class="item-name">${esc(it.name)}</span><span class="item-val num stale">${it.valueDate ? 'au ' + esc(frDate(it.valueDate)) : 'jamais'}</span><span class="item-sub">${esc(TYPES[it.type].one)}</span><span class="item-chg"></span></button>`).join('');
+  // 3. Échéances
+  const ms = list.filter((it) => !it.archived).map((it) => ({ it, m: milestone(it) })).filter((x) => x.m);
+  $('#dueCard').hidden = !ms.length;
+  ms.sort((a, b) => (a.m.missing ? 1 : 0) - (b.m.missing ? 1 : 0) || (a.m.days ?? 0) - (b.m.days ?? 0));
+  $('#dueList').innerHTML = ms.map(({ it, m }) => `<button class="item ${ownerCls(it)}" data-open="${esc(it.id)}"><span class="item-name">${esc(it.name)}</span><span class="item-val num ${m.done ? 'up' : ''}">${m.missing ? '<span class="stale">date à saisir</span>' : m.done ? 'atteint' : esc(untilText(m.days))}</span><span class="item-sub">Cap des ${m.years} ans${m.date ? ' · ' + esc(frDate(m.date)) : ''}</span><span class="item-chg"></span></button>`).join('');
+  // 4. Disponible ou bloqué
+  const sum = (types) => types.reduce((s, k) => s + Math.max(0, t.byType[k] || 0), 0);
+  const parts = [
+    { k: 'dispo', l: 'Disponible rapidement', d: 'Comptes, livrets, crypto, compte-titres', v: sum(['bank', 'savings', 'crypto', 'cto']), c: 'var(--commun)', type: 'bank' },
+    { k: 'long', l: 'Placé à long terme', d: 'PEA et assurances vie (retrait possible, fiscalité à surveiller)', v: sum(['pea', 'av']), c: 'var(--acc)', type: 'pea' },
+    { k: 'immo', l: 'Immobilier', d: 'Biens et nues-propriétés, vente nécessaire', v: sum(['realestate', 'other']), c: 'var(--tom)', type: 'realestate' },
+  ];
+  const tot = parts.reduce((s, p) => s + p.v, 0) || 1;
+  $('#liqBar').innerHTML = parts.map((p) => `<span style="width:${(p.v / tot) * 100}%;background:${p.c}"></span>`).join('');
+  $('#liqList').innerHTML = parts.map((p) => `<div class="liq-row"><span class="dot" style="background:${p.c}"></span><div><div>${p.l}</div><div class="help">${p.d}</div></div><span class="num">${M(money(p.v), p.type)}</span><span class="pct num">${Math.round((p.v / tot) * 100)} %</span></div>`).join('');
+}
+
+/* ---------- Logos ---------- */
+const BRANDS = [
+  [/boursorama|bourso/i, 'B', '#d6006d'], [/soci[ée]t[ée] g[ée]n[ée]rale|\bsg\b/i, 'SG', '#e60028'], [/kraken/i, 'K', '#7132f5'],
+  [/ledger/i, 'L', '#14100e'], [/best ?wallet/i, 'BW', '#e5a800'], [/s[ée]quoia/i, 'S', '#0a6f5b'], [/cr[ée]dit agricole/i, 'CA', '#00965e'],
+  [/bnp/i, 'BNP', '#00915a'], [/caisse d.[ée]pargne/i, 'CE', '#d1001f'], [/lcl/i, 'LCL', '#003d7c'], [/fortuneo/i, 'F', '#97c11f'], [/binance/i, 'B', '#f0b90b'],
+];
+const HOUSE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>';
+function logoFor(it) {
+  if (it.type === 'realestate') return `<span class="logo" style="background:var(--tom)">${HOUSE}</span>`;
+  const s = `${it.institution || ''} ${it.name || ''}`;
+  const b = BRANDS.find(([re]) => re.test(s));
+  if (b) return `<span class="logo" style="background:${b[2]}">${b[1]}</span>`;
+  const init = (it.institution || it.name || '?').trim().slice(0, 1).toUpperCase();
+  return `<span class="logo" style="background:#8a817b">${esc(init)}</span>`;
+}
+const coinLogo = (h) => { const img = h.kind === 'crypto' && h.code ? prices['cg_' + h.code.toLowerCase()]?.image : null; return img ? `<img class="coin" src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''; };
+
 function render() {
   if ($('#app').hidden) return;
   const tAll = computeTotals(items, prices, new Date(), groupInv());
@@ -192,7 +252,7 @@ function render() {
   const gainC = t.investedBase ? { d: t.gain, p: t.gain / t.investedBase } : null;
   $('#heroChanges').innerHTML = anyMasked() ? '<p class="muted" style="grid-column:1/-1;margin:0">Montants masqués.</p>' : chgBox('Plus-value depuis l’achat', gainC, true) + chgBox('Sur 1 mois', ownerFilter === 'all' ? changeOver(1, t.net) : null) + chgBox('Sur 1 an', ownerFilter === 'all' ? changeOver(12, t.net) : null);
   $('#heroSplit').textContent = t.debts && !anyMasked() ? `Actifs ${money(t.gross)} · Dettes ${money(t.debts)}` : '';
-  renderAlloc(t); renderGroups(t); drawChart(); renderSync();
+  renderAlloc(t); renderGroups(t); renderExtras(t, ownerFilter === 'all' ? items : items.filter(inFilter)); drawChart(); renderSync();
   maybeSnapshot(tAll);
 }
 
@@ -207,10 +267,16 @@ function renderSync() {
 const anyMasked = () => mask.net || mask.fin || mask.immo;
 const isM = (type) => mask.net || (type === 'realestate' || type === 'loan' ? mask.immo : mask.fin);
 const M = (s, type) => (type === undefined ? anyMasked() : isM(type)) ? '•••• €' : s;
+function donut(parts, center, sub) {
+  const tot = parts.reduce((s, p) => s + p.v, 0) || 1, R = 70, C = 2 * Math.PI * R;
+  let off = 0;
+  const segs = parts.map((p) => { const len = (p.v / tot) * C; const gap = parts.length > 1 ? Math.min(3, len / 3) : 0; const s = `<circle r="${R}" cx="90" cy="90" fill="none" stroke="${p.c}" stroke-width="26" stroke-dasharray="${Math.max(0, len - gap)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)"/>`; off += len; return s; }).join('');
+  return `<svg viewBox="0 0 180 180" class="donut" role="img" aria-label="Répartition">${segs}<text x="90" y="88" text-anchor="middle" class="donut-v">${esc(center)}</text><text x="90" y="108" text-anchor="middle" class="donut-l">${center ? esc(sub) : ''}</text></svg>`;
+}
 function renderAlloc(t) {
   const rows = TYPE_ORDER.filter((k) => k !== 'loan' && (t.byType[k] || 0) > 0).map((k) => ({ k, v: t.byType[k] }));
   const tot = rows.reduce((s, r) => s + r.v, 0) || 1;
-  $('#allocBar').innerHTML = rows.map((r) => `<span style="width:${(r.v / tot) * 100}%;background:${COLORS[r.k]}"></span>`).join('');
+  $('#allocBar').innerHTML = donut(rows.map((r) => ({ v: r.v, c: COLORS[r.k] })), anyMasked() ? '' : money(tot), 'Actifs');
   $('#allocList').innerHTML = rows.map((r) => `<div class="alloc-row"><span class="dot" style="background:${COLORS[r.k]}"></span><span>${esc(TYPES[r.k].label)}</span><span class="num">${M(money(r.v), r.k)}</span><span class="pct num">${Math.round((r.v / tot) * 100)} %</span></div>`).join('')
     + (t.debts ? `<div class="alloc-row"><span class="dot" style="background:${COLORS.loan}"></span><span>Dettes</span><span class="num down">${M('−' + money(t.debts), 'loan')}</span><span class="pct"></span></div>` : '');
   $('#allocBar').closest('.card').hidden = !rows.length;
@@ -248,13 +314,15 @@ function renderGroups(t) {
     const g = list.filter((i) => i.type === k).sort((a, b) => Math.abs(t.byItem[b.id]) - Math.abs(t.byItem[a.id]));
     if (!g.length) return '';
     const gi = groupInv()[k];
-    const gline = gi != null && !isM(k) ? `<div class="item-sub" style="padding:0 6px 8px">Investi ${money(gi)} au total · <span class="${cls(t.byType[k] - gi)}">${signed(t.byType[k] - gi)} (${pctF.format((t.byType[k] - gi) / gi)})</span> depuis l’achat</div>` : '';
+    const yearly = k === 'savings' ? g.reduce((s, it) => s + interest(it), 0) : 0;
+    const iline = yearly && !isM(k) ? `<div class="item-sub" style="padding:0 6px 8px">Intérêts estimés ${money(yearly)} par an (${money(yearly / 12)} par mois)</div>` : '';
+    const gline = iline + (gi != null && !isM(k) ? `<div class="item-sub" style="padding:0 6px 8px">Investi ${money(gi)} au total · <span class="${cls(t.byType[k] - gi)}">${signed(t.byType[k] - gi)} (${pctF.format((t.byType[k] - gi) / gi)})</span> depuis l’achat</div>` : '');
     return `<section class="group"><div class="group-head"><h3>${esc(TYPES[k].label)}</h3><span class="num ${k === 'loan' ? 'down' : ''}">${M(money(t.byType[k]), k)}</span></div>${gline}<div class="items">${k === 'crypto' && g.length > 1 ? `<button class="item item-all" data-allcrypto><span class="item-name">Toutes mes cryptos</span><span class="item-val num">${M(money(t.byType[k]), k)}</span><span class="item-sub">${g.map((x) => esc(x.name)).join(' + ')}</span><span class="item-chg num"></span></button>` : ''}${g.map((it) => {
       const v = t.byItem[it.id], inv = groupInv()[it.type] != null ? null : itemInvested(it);
       let chg = '';
       if (inv !== null) { const d = v - inv; chg = `<span class="${cls(d)}">${signed(d)}${inv ? ' · ' + pctF.format(d / inv) : ''}</span>`; }
       else { const c = changeOver(1, v, it.id); if (c && Math.abs(c.d) >= 1) chg = `<span class="${it.type === 'loan' ? (c.d > 0 ? 'up' : 'down') : cls(c.d)}">${signed(c.d)} sur 1 mois</span>`; }
-      return `<button class="item ${ownerCls(it)}" data-open="${esc(it.id)}"><span class="item-name">${esc(it.name)}</span><span class="item-val num">${M(money(v), it.type)}</span><span class="item-sub">${itemSub(it)}</span><span class="item-chg num">${isM(it.type) ? '' : chg}</span></button>`;
+      return `<button class="item has-logo ${ownerCls(it)}" data-open="${esc(it.id)}">${logoFor(it)}<span class="item-name">${esc(it.name)}</span><span class="item-val num">${M(money(v), it.type)}</span><span class="item-sub">${itemSub(it)}</span><span class="item-chg num">${isM(it.type) ? '' : chg}</span></button>`;
     }).join('')}</div></section>`;
   }).join('');
 }
@@ -364,7 +432,7 @@ function linesHtml(it) {
     const hide = isM(it.type);
     const stat = (l, v, c = '') => `<div class="st"><div class="st-l">${l}</div><div class="st-v num ${c}">${v}</div></div>`;
     const src = hp.source === 'auto' ? '' : ' <span class="stale">(' + esc(hp.source) + ')</span>';
-    const html = `<div class="line line2"><div class="line-top"><span class="item-name">${esc(name)}</span><span class="num item-val">${M(money(hv, 2), it.type)}</span></div>
+    const html = `<div class="line line2"><div class="line-top"><span class="item-name">${coinLogo(h)}${esc(name)}</span><span class="num item-val">${M(money(hv, 2), it.type)}</span></div>
         <div class="stats">
           ${stat('Quantité', hide ? '••••' : esc(qtyF(q)))}
           ${stat('Prix actuel', priceF(hp.price) + src)}
@@ -458,6 +526,9 @@ function openDetailInner(id) {
   if (linked) kv += row(linked.type === 'loan' ? 'Valeur nette du crédit' : 'Bien financé', linked.type === 'loan' ? money(v + itemValue(linked, prices)) : esc(linked.name));
   if (!hasLines(it) && it.valueDate && it.type !== 'loan') kv += row('Valeur au', esc(frDate(it.valueDate)));
   if (it.purchaseDate) kv += row(it.type === 'realestate' ? 'Acheté le' : 'Ouvert le', esc(frDate(it.purchaseDate)));
+  if (it.type === 'savings' && num(it.rate)) kv += row('Taux', esc(String(it.rate).replace('.', ',')) + ' %') + row('Intérêts estimés par an', money(interest(it)));
+  const ms = milestone(it);
+  if (ms) kv += row(`Cap des ${ms.years} ans`, ms.missing ? '<span class="stale">date d’ouverture à saisir</span>' : `${esc(frDate(ms.date))} (${esc(untilText(ms.days))})`, ms.done ? 'up' : '');
   if (num(it.cash)) kv += row(it.type === 'av' ? 'Fonds euros et liquidités' : 'Liquidités', money(num(it.cash), 2));
 
   let lines = '';
@@ -509,7 +580,7 @@ function openEdit(src, back) {
   const owners = [...new Set(['Commun', ...items.map((i) => i.owner).filter(Boolean)])];
   const linkable = items.filter((x) => x.id !== it.id && (it.type === 'loan' ? x.type === 'realestate' : x.type === 'loan'));
   let specific = '';
-  if (['bank', 'savings', 'other'].includes(it.type)) specific = `<div class="grid2">${money$('fValue', 'Solde / valeur (€)', it.value)}${date$('fValueDate', 'Au', it.valueDate || localISO())}</div>` + (it.type === 'other' ? `<div class="grid2">${money$('fInvested', 'Prix d’achat (€)', it.invested)}${date$('fPurchase', 'Date d’achat', it.purchaseDate)}</div>` : '');
+  if (['bank', 'savings', 'other'].includes(it.type)) specific = `<div class="grid2">${money$('fValue', 'Solde / valeur (€)', it.value)}${date$('fValueDate', 'Au', it.valueDate || localISO())}</div>` + (it.type === 'savings' ? `<div class="grid2">${money$('fRate', 'Taux annuel (%)', it.rate)}<span></span></div>` : '') + (it.type === 'other' ? `<div class="grid2">${money$('fInvested', 'Prix d’achat (€)', it.invested)}${date$('fPurchase', 'Date d’achat', it.purchaseDate)}</div>` : '');
   if (ty.lines) specific = `<div class="grid2">${money$('fInvested', it.type === 'crypto' ? 'Total investi (€)' : 'Versements nets (€)', it.invested)}${date$('fPurchase', 'Date d’ouverture', it.purchaseDate)}</div>
     <p class="help">Laissez « investi » vide pour utiliser le prix de revient des lignes.</p>
     ${money$('fCash', it.type === 'av' ? 'Fonds euros et liquidités (€)' : it.type === 'crypto' ? 'Euros non investis sur la plateforme (€)' : 'Liquidités (€)', it.cash)}

@@ -277,10 +277,20 @@ if (coins.length) {
     const j = await r.json();
     for (const c of coins) {
       if (j[c]?.eur == null) { errors.push(c); continue; }
-      prices['cg_' + c] = { price: j[c].eur, currency: 'EUR', change24h: j[c].eur_24h_change ?? null, updatedAt: now, source: 'CoinGecko' };
+      prices['cg_' + c] = { price: j[c].eur, currency: 'EUR', change24h: j[c].eur_24h_change ?? null, updatedAt: now, source: 'CoinGecko', image: oldPrices['cg_' + c]?.image || null };
       await put('prices', 'cg_' + c, prices['cg_' + c]);
     }
   } catch (e) { console.log('CoinGecko', e.message); errors.push(...coins); }
+  // Logos des cryptos (une fois)
+  const noImg = coins.filter((c) => prices['cg_' + c] && !prices['cg_' + c].image);
+  if (noImg.length) {
+    try {
+      await sleep(1500);
+      const m = await (await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=eur&per_page=250&ids=' + noImg.join(','))).json();
+      for (const x of Array.isArray(m) ? m : []) if (x.image && prices['cg_' + x.id]) { prices['cg_' + x.id].image = x.image; await put('prices', 'cg_' + x.id, prices['cg_' + x.id]); }
+      console.log('Logos crypto', Array.isArray(m) ? m.length : 0);
+    } catch (e) { console.log('Logos', e.message); }
+  }
 }
 
 /* ---- Point d'historique du jour ---- */

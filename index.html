@@ -73,9 +73,15 @@
     <div id="heroSplit" class="muted tiny split"></div>
   </section>
 
+  <section class="card" id="staleCard" hidden>
+    <h2>À mettre à jour</h2>
+    <p class="help" style="margin-top:4px">Comptes saisis à la main dont la valeur date de plus d’un mois (un an pour l’immobilier). Touchez une ligne pour la mettre à jour.</p>
+    <div class="items flat" id="staleList"></div>
+  </section>
+
   <section class="card">
     <h2>Répartition</h2>
-    <div id="allocBar" class="alloc-bar"></div>
+    <div id="allocBar" class="donut-wrap"></div>
     <div id="allocList" class="alloc-list"></div>
   </section>
 
@@ -84,6 +90,18 @@
     <h2>Aucun élément pour l'instant</h2>
     <p class="muted">Ajoutez un premier compte, placement, bien ou crédit.</p>
   </div>
+  <section class="card">
+    <h2>Disponibilité</h2>
+    <div id="liqBar" class="alloc-bar"></div>
+    <div id="liqList" class="alloc-list"></div>
+  </section>
+
+  <section class="card" id="dueCard" hidden>
+    <h2>Échéances fiscales</h2>
+    <p class="help" style="margin-top:4px">PEA, gains exonérés d’impôt après 5 ans. Assurance vie, abattement annuel sur les gains après 8 ans.</p>
+    <div class="items flat" id="dueList"></div>
+  </section>
+
   <section class="card chart-card">
     <button class="fold" id="gainToggle" aria-expanded="false" aria-controls="gainBody"><h2>Plus-values</h2><span class="fold-hint">Afficher</span></button>
     <div id="gainBody" class="fold-body" hidden><div id="heroChanges" class="changes"></div></div>
