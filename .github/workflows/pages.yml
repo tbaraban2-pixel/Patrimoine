@@ -19,6 +19,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: mkdir _site && cp -r index.html style.css app.js store.js valuation.js config.js sw.js manifest.webmanifest icons _site/
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
       - id: d
         uses: actions/deploy-pages@v4
